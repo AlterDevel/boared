@@ -2,7 +2,39 @@
 
 # Boared
 
-Boared is a local moodboard for Omarchy. Drop image files on the canvas, paste a copied image, or use **Add images**. Turn on **Lookbook** to arrange images and text in rows. Drag an item toward its intended position and release. Nearby items settle into a new arrangement in 190 ms. Turning Lookbook off leaves the arranged layout in place. Undo steps back through layout changes. The manual layout remains available for export while Lookbook is on. Try [Forms](share/Forms.boared) for a six-image example.
+[![Build and test](https://github.com/AlterDevel/boared/actions/workflows/test.yml/badge.svg)](https://github.com/AlterDevel/boared/actions/workflows/test.yml) · [MIT license](LICENSE) · [Report an issue](https://github.com/AlterDevel/boared/issues)
+
+Boared is an infinite canvas for collecting visual references on [Omarchy](https://omarchy.org/). Arrange images, sketch over them, write a Markdown brief, and pull a color palette from the whole board. Your work stays in a portable local file.
+
+- **Compose** by hand with snapping guides or let Lookbook align the layout as you drag.
+- **Annotate** with a mouse or pen and toggle each ink separately.
+- **Share** a PNG, PDF, offline HTML page, or folder of source images.
+
+## Get started
+
+On Omarchy or Arch Linux, install the build dependencies and clone the project.
+
+```sh
+sudo pacman -S --needed base-devel cmake git qt6-base qt6-declarative qt6-svg qt6-wayland desktop-file-utils shared-mime-info
+git clone https://github.com/AlterDevel/boared.git
+cd boared
+bin/test
+./build/boared open share/Forms.boared
+```
+
+To install for your user, run these commands from the repository.
+
+```sh
+cmake --install build --prefix ~/.local
+update-desktop-database ~/.local/share/applications
+update-mime-database ~/.local/share/mime
+```
+
+Search for **Boared** with **Super+Space**. Press **?** for the shortcut guide. File dialogs use the desktop portal. Boared follows the desktop theme and language, with English, Danish and Arabic translations. The font picker uses locally installed typefaces. Qt substitutes missing fonts.
+
+## Your first board
+
+Drop image files on the canvas, paste a copied image, or use **Add images**. Turn on **Lookbook** to arrange images and text in rows. Drag an item toward its intended position and release. Nearby items settle into a new arrangement in 190 ms. Turning Lookbook off leaves the arranged layout in place. Undo steps back through layout changes. The manual layout remains available for export while Lookbook is on. Try [Forms](share/Forms.boared) for a six-image example.
 
 Drag an image to move it. In manual layout, **Snap** shows guides and aligns edges and centers within seven screen pixels. Press S to toggle it. Shift-click to extend a selection or drag a rectangle from empty space. Drag a selected image's lower-right handle to resize it proportionally. Double-click to focus. Pan with two fingers, the middle or right mouse button, or Space and a drag. Pinch or turn the wheel to zoom around the pointer.
 
@@ -55,19 +87,6 @@ Choose Source images to copy individual files into a folder without annotations.
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
 | Esc / Q | Dismiss or return to selection / quit |
 
-## Build and install
-
-Use a C++17 compiler, CMake, Make, Qt 6 Base, Declarative, SVG and Wayland. File dialogs use the desktop portal. Run these commands in the repository.
-
-```sh
-bin/test
-cmake --install build --prefix ~/.local
-update-desktop-database ~/.local/share/applications
-update-mime-database ~/.local/share/mime
-```
-
-Search for Boared with Super+Space. The UI follows the desktop language with English, Danish and Arabic catalogs. Other languages fall back to English.
-
 ## Command line
 
 ```sh
@@ -81,4 +100,10 @@ boared skill install --json
 
 Create and check run without a display. Create requires a new output filename. The optional skill installs under ~/.agents/skills/boared.
 
-The desktop scaffold and adapted file picker come from Omarchy and [Omacut](https://github.com/omacom/omacut) under the MIT license.
+## Contributing
+
+Run `bin/test` before submitting a change. It builds the Qt 6 application and runs the offscreen UI and command-line tests. For bug reports, include your distribution, Qt version, input device and steps to reproduce. Use a sample board you can share publicly, since board files can contain original images.
+
+## License and credits
+
+Boared is available under the [MIT license](LICENSE). The desktop scaffold and adapted file picker come from Omarchy and [Omacut](https://github.com/omacom/omacut) under the MIT license.
