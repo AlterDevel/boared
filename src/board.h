@@ -16,9 +16,10 @@ struct Card {
   QImage image;
   QString caption = {};
   Source source = {};
+  bool flipped = false;
   bool operator==(const Card &c) const {
-    return caption == c.caption && id == c.id && box == c.box &&
-           image.cacheKey() == c.image.cacheKey();
+    return flipped == c.flipped && caption == c.caption && id == c.id &&
+           box == c.box && image.cacheKey() == c.image.cacheKey();
   }
 };
 struct Stroke {
@@ -27,11 +28,15 @@ struct Stroke {
   QPolygonF points;
   QString text = {}, font = {};
   bool bold = false;
+  QSizeF frame = {};
+  bool border = false;
+  bool isText() const { return !text.isEmpty() || frame.isValid(); }
   QRectF bounds() const;
   void paint(QPainter *, QColor) const;
   bool touches(QPointF, double) const;
   bool operator==(const Stroke &s) const {
-    return text == s.text && font == s.font && bold == s.bold && ink == s.ink &&
+    return frame == s.frame && border == s.border && text == s.text &&
+           font == s.font && bold == s.bold && ink == s.ink &&
            anchor == s.anchor && width == s.width && points == s.points;
   }
 };
@@ -45,7 +50,7 @@ struct Board {
   void restore();
   QString output(QString, QString, bool, QVariantList, QColor, QColor) const;
   void render(QPainter *, const QVariantList &, QColor, QColor, bool, QRectF,
-              QSet<int> selection = {}, int mark = -1) const;
+              QSet<int> selection = {}, int skip = -1) const;
   bool show = true;
   QPointF center;
   double zoom = 1;

@@ -12,7 +12,13 @@ Save with Ctrl+S. Each local `.boared` file embeds the decoded images as PNGs an
 
 ## Annotations and exports
 
-Press T and click the canvas to add a multiline text box. Use V to select and move a stroke or text box. Press Return or click Edit to change color and stroke width or text, font, size and bold weight. Select one image and press C to edit its caption. Apply a blank caption to remove it.
+Press T, drag a rectangle and type directly on the board. Click outside, press Ctrl+Enter or use the checkmark to finish. Escape cancels. Double-click text to revise it. The floating toolbar changes ink, line width, type size, bold weight and the optional border. The four typefaces are Inter, Noto Serif, Adwaita Mono and Vazirmatn. Existing labels retain their saved font until changed.
+
+Use V and drag from blank space to select images, strokes and text together. Alt-drag isolates annotations, including those on an image. Shift-click toggles individual items. Drag the lower-right corner to scale the selection. Toolbar alignment moves attached marks with their parent image. The stacking buttons reorder within the image and annotation layers. Mirror keeps labels readable and leaves the original source file untouched.
+
+Select one or more images and press P for up to six sampled colors. Each image receives equal weight regardless of resolution. Transparent samples are ignored and partially opaque ones weighted by alpha. Boared clusters in OKLab, favors distinct accents and picks sampled colors close to the cluster centers. Percentages estimate the relative coverage of each cluster. Click a swatch to copy its hex value, or use Copy all. Press I and click an image to sample a specific pixel.
+
+Select one image and press C to edit its caption. Apply a blank caption to remove it.
 
 Ctrl+E opens Export. Choose the manual layout or Lookbook independently of the current view, and choose whether captions appear along the lower edge of each image. Visible annotation layers are included. PNG and standalone HTML use a 4096-pixel long edge. HTML embeds the rendered PNG. PDF fits the full composition on one A4 page with automatic orientation.
 
@@ -27,9 +33,15 @@ Choose Source images to copy individual files into a folder without annotations.
 | Ctrl+I / Ctrl+V | Import local images / paste |
 | Ctrl+S / Ctrl+Shift+S | Save / save as |
 | V / H / Space-drag | Select / pan / temporarily pan |
-| Ctrl+A / Delete | Select all images / delete selected images |
+| Ctrl+A / Delete | Select all images and visible marks / delete selection |
 | D / E | Draw / erase a stroke |
-| T / Return | Place text / edit selected annotation |
+| T / Return | Draw text box / edit selected text |
+| Ctrl+Enter / Esc | Finish typing / cancel typing |
+| Alt-drag | Select annotations only |
+| Ctrl+D | Duplicate selection |
+| Ctrl+] / Ctrl+[ | Bring to front / send to back |
+| M | Mirror selected images horizontally |
+| I / P | Sample a pixel / extract image palette |
 | C / Ctrl+E | Edit image caption / export |
 | 1–8 / A | Select ink and draw / toggle annotations |
 | L or Ctrl+P | Toggle Lookbook |

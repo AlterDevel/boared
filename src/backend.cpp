@@ -58,7 +58,10 @@ Backend::Backend(FilePicker *p) : picker(p ? p : new PortalFilePicker(this)) {
 QString Backend::name() const { return QFileInfo(path).completeBaseName(); }
 void Backend::attach(QQuickItem *parent) {
   setParentItem(parent);
-  auto resize = [this, parent] { setSize(parent->size()); };
+  auto resize = [this, parent] {
+    setSize(parent->size());
+    emit changed();
+  };
   connect(parent, &QQuickItem::widthChanged, this, resize);
   connect(parent, &QQuickItem::heightChanged, this, resize);
   resize();
@@ -107,7 +110,7 @@ void Backend::load(QString file) {
         doc = saved = *b;
         path = file;
         selection.clear();
-        mark = -1;
+        marks.clear();
         past.clear();
         future.clear();
         tool(0);
@@ -121,7 +124,7 @@ void Backend::read(QStringList files, QPointF pos) {
       [this, images, pos, sources] { insert(*images, pos, *sources); });
 }
 void Backend::drop(QList<QUrl> urls, QPointF pos) {
-  if (busy || drag != None)
+  if (typing() || busy || drag != None)
     return;
   QStringList files;
   for (auto &u : urls) {
@@ -141,7 +144,7 @@ void Backend::insert(const QList<QImage> &images, QPointF pos,
   for (int i = 0; i < sources.size(); i++)
     doc.cards[old.cards.size() + i].source = sources[i];
   selection.clear();
-  mark = -1;
+  marks.clear();
   for (int i = old.cards.size(); i < count(); i++)
     selection.insert(doc.cards[i].id);
   tool(0);
@@ -176,31 +179,32 @@ void Backend::magnify(double by, QPointF p) {
   emit changed();
 }
 void Backend::tool(int m, int color) {
-  if (busy || drag != None)
+  if (typing() || busy || drag != None)
     return;
   mode = m;
-  mark = -1;
+  marks.clear();
   if (color >= 0)
     ink = color;
-  setCursor(mode == 1   ? Qt::CrossCursor
-            : mode == 2 ? Qt::OpenHandCursor
-            : mode == 3 ? Qt::PointingHandCursor
-                        : Qt::ArrowCursor);
+  setCursor((mode == 4 || mode == 5) ? Qt::CrossCursor
+            : mode == 1              ? Qt::CrossCursor
+            : mode == 2              ? Qt::OpenHandCursor
+            : mode == 3              ? Qt::PointingHandCursor
+                                     : Qt::ArrowCursor);
   emit changed();
 }
 void Backend::toggle(int i) {
-  if (busy || drag != None)
+  if (typing() || busy || drag != None)
     return;
   auto old = doc;
   if (i < 0)
     doc.show = !doc.show;
   else
     doc.mask ^= 1 << i;
-  mark = -1;
+  marks.clear();
   commit(old);
 }
 void Backend::action(QString a) {
-  if (busy || drag != None)
+  if (typing() || busy || drag != None)
     return;
   auto pos = hover ? pointer : boundingRect().center();
   auto old = doc;
@@ -208,7 +212,7 @@ void Backend::action(QString a) {
     doc = saved = Board{};
     path.clear();
     selection.clear();
-    mark = -1;
+    marks.clear();
     past.clear();
     future.clear();
     tool(0);
@@ -249,17 +253,22 @@ void Backend::action(QString a) {
       to << doc;
       doc = from.takeLast();
       selection.clear();
-      mark = -1;
+      marks.clear();
       emit changed();
     }
+    return;
+  }
+  if (QStringList{"duplicate", "front", "back", "flip", "left", "top", "right",
+                  "bottom"}
+          .contains(a)) {
+    extra(a);
+    commit(old);
     return;
   }
   if (a == "fit" || a == "focus") {
     QRectF r;
     if (a == "focus")
-      for (auto &c : doc.cards)
-        if (selection.contains(c.id))
-          r |= c.box;
+      r = boundsOfSelection();
     fit(r.isEmpty() ? doc.bounds() : r);
   } else if (a == "in" || a == "out" || a == "reset")
     magnify(a == "in"    ? 1.25
@@ -274,25 +283,30 @@ void Backend::action(QString a) {
       fit(doc.bounds());
     }
     selection.clear();
-    mark = -1;
+    marks.clear();
   } else if (a == "all") {
-    mark = -1;
+    marks.clear();
+    if (doc.show)
+      for (int i = 0; i < doc.lines.size(); i++)
+        if (doc.mask & (1 << doc.lines[i].ink))
+          marks.insert(i);
     for (auto &c : doc.cards)
       selection.insert(c.id);
   } else if (a == "clear") {
     selection.clear();
-    mark = -1;
+    marks.clear();
     tool(0);
   } else if (a == "delete") {
-    if (mark >= 0)
-      doc.lines.removeAt(mark);
+    for (int i = doc.lines.size() - 1; i >= 0; i--)
+      if (marks.contains(i))
+        doc.lines.removeAt(i);
     for (int id : selection)
       doc.manual.remove(id);
     doc.cards.removeIf([&](const Card &c) { return selection.contains(c.id); });
     doc.lines.removeIf(
         [&](const Stroke &s) { return selection.contains(s.anchor); });
     selection.clear();
-    mark = -1;
+    marks.clear();
   }
   commit(old);
 }
@@ -304,7 +318,7 @@ int Backend::hit(QPointF p) const {
 }
 void Backend::press(QPointF p, Qt::MouseButton button,
                     Qt::KeyboardModifiers mods, bool eraser) {
-  if (busy || drag != None)
+  if (typing() || busy || drag != None)
     return;
   before = doc;
   start = pointer = p;
@@ -315,56 +329,76 @@ void Backend::press(QPointF p, Qt::MouseButton button,
     return;
   }
   if (mode == 3 || eraser) {
-    mark = -1;
+    marks.clear();
     drag = Erase;
     move(p);
     return;
   }
+  if (mode == 5) {
+    for (auto &c : doc.cards)
+      if (c.id == id) {
+        auto pt = origin - c.box.topLeft();
+        int x = qBound(0, int(pt.x() / c.box.width() * c.image.width()),
+                       c.image.width() - 1);
+        int y = qBound(0, int(pt.y() / c.box.height() * c.image.height()),
+                       c.image.height() - 1);
+        auto hex =
+            c.image.pixelColor(c.flipped ? c.image.width() - 1 - x : x, y)
+                .name()
+                .toUpper();
+        QGuiApplication::clipboard()->setText(hex);
+        emit message(tr("Copied %1").arg(hex));
+        tool(0);
+        return;
+      }
+    return;
+  }
   if (mode == 4) {
-    textAt = origin;
-    editing = -2;
-    emit editor(1, "", ink, 24 / doc.zoom, "Sans Serif", false);
+    drag = TextBox;
+    selection.clear();
+    marks.clear();
+    emit changed();
     return;
   }
   if (mode == 0) {
-    mark = findMark(origin);
-    if (mark >= 0) {
-      selection.clear();
-      drag = MoveMark;
+    initial = boundsOfSelection();
+    if (selected() &&
+        QLineF(initial.bottomRight(), origin).length() * doc.zoom < 12) {
+      drag = Scale;
       emit changed();
       return;
     }
-  }
-  if (mode == 1) {
-    doc.show = true;
-    doc.mask |= 1 << ink;
-    drag = Draw;
-    doc.lines.append({ink, id, 3. / doc.zoom, {origin}});
-  } else {
-    for (auto &c : doc.cards)
-      if (selection.contains(c.id) &&
-          QLineF(c.box.bottomRight(), origin).length() * doc.zoom < 13) {
-        selection = {c.id};
-        drag = Scale;
-        emit changed();
-        return;
-      }
-    if (id) {
-      if (mods & Qt::ShiftModifier) {
-        if (selection.contains(id))
-          selection.remove(id);
-        else
-          selection.insert(id);
-      } else if (!selection.contains(id))
-        selection = {id};
-      if (selection.contains(id))
-        drag = Move;
-    } else {
+    int index = findMark(origin);
+    onlyMarks = mods & Qt::AltModifier;
+    if (onlyMarks || (!id && index < 0)) {
+      marks.clear();
       selection.clear();
-      mark = -1;
       drag = Box;
+    } else {
+      auto &set = index >= 0 ? marks : selection;
+      int key = index >= 0 ? index : id;
+      if (mods & Qt::ShiftModifier) {
+        if (set.contains(key))
+          set.remove(key);
+        else
+          set.insert(key);
+      } else if (!set.contains(key)) {
+        marks.clear();
+        selection.clear();
+        set.insert(key);
+      }
+      if (set.contains(key)) {
+        initial = boundsOfSelection();
+        drag = Move;
+      }
     }
+    emit changed();
+    return;
   }
+  doc.show = true;
+  doc.mask |= 1 << ink;
+  drag = Draw;
+  doc.lines.append({ink, id, 3. / doc.zoom, {origin}});
   emit changed();
 }
 void Backend::move(QPointF p) {
@@ -372,32 +406,29 @@ void Backend::move(QPointF p) {
   auto point = world(p);
   if (drag == Pan)
     doc.center = before.center - (p - start) / doc.zoom;
-  if (drag == Move || drag == Scale) {
-    for (int i = 0; i < count(); i++) {
-      auto &c = doc.cards[i];
-      if (!selection.contains(c.id))
-        continue;
-      auto r = before.cards[i].box;
-      if (drag == Move)
-        r.translate(point - origin);
-      else {
-        double factor =
-            QLineF(r.topLeft(), r.bottomRight() + point - origin).length() /
-            QLineF(r.topLeft(), r.bottomRight()).length();
-        r.setSize(r.size() * qBound(.02, factor, 100.));
-      }
-      doc.transform(c, r);
-    }
+  if (drag == Move)
+    transformSelection(point - origin, 1);
+  if (drag == Scale) {
+    auto v = initial.bottomRight() - initial.topLeft();
+    transformSelection({},
+                       qBound(.03,
+                              1 + QPointF::dotProduct(point - origin, v) /
+                                      qMax(1e-12, QPointF::dotProduct(v, v)),
+                              100.));
   }
-  if (drag == MoveMark)
-    doc.lines[mark].points =
-        before.lines[mark].points.translated(point - origin);
   if (drag == Box) {
     selection.clear();
-    mark = -1;
-    for (auto &c : doc.cards)
-      if (QRectF(origin, point).normalized().intersects(c.box))
-        selection.insert(c.id);
+    marks.clear();
+    auto r = QRectF(origin, point).normalized();
+    if (!onlyMarks)
+      for (auto &c : doc.cards)
+        if (r.intersects(c.box))
+          selection.insert(c.id);
+    if (doc.show)
+      for (int i = 0; i < doc.lines.size(); i++)
+        if ((doc.mask & (1 << doc.lines[i].ink)) &&
+            r.intersects(doc.lines[i].bounds()))
+          marks.insert(i);
   }
   if (drag == Draw) {
     auto &points = doc.lines.last().points;
@@ -416,6 +447,30 @@ void Backend::move(QPointF p) {
 void Backend::finish() {
   if (drag == None)
     return;
+  if (drag == TextBox) {
+    auto r = QRectF(origin, world(pointer)).normalized();
+    if (r.width() * doc.zoom < 35 || r.height() * doc.zoom < 22)
+      r = QRectF(origin, QSizeF(240, 78) / doc.zoom);
+    drag = None;
+    tool(0);
+    prior = before;
+    before = {};
+    editing = doc.lines.size();
+    marks = {editing};
+    doc.show = true;
+    doc.mask |= 1 << ink;
+    doc.lines.append({ink,
+                      hit(origin),
+                      qMin(24 / doc.zoom, r.height() * .55),
+                      {r.topLeft()},
+                      "",
+                      "Inter",
+                      false,
+                      r.size()});
+    emit changed();
+    emit beginText("");
+    return;
+  }
   drag = None;
   commit(before);
   before = {};
@@ -431,15 +486,17 @@ void Backend::mouseReleaseEvent(QMouseEvent *e) {
 void Backend::mouseUngrabEvent() { finish(); }
 void Backend::mouseDoubleClickEvent(QMouseEvent *e) {
   if (!busy && !mode && e->button() == Qt::LeftButton) {
-    mark = findMark(world(e->position()));
+    int mark = findMark(world(e->position()));
     if (mark >= 0) {
+      marks = {mark};
       selection.clear();
+      emit changed();
       edit();
       return;
     }
     int id = hit(world(e->position()));
     selection.clear();
-    mark = -1;
+    marks.clear();
     if (id)
       selection.insert(id);
     action("focus");
@@ -452,7 +509,7 @@ void Backend::hoverMoveEvent(QHoverEvent *e) {
 }
 void Backend::hoverLeaveEvent(QHoverEvent *) { hover = false; }
 void Backend::wheelEvent(QWheelEvent *e) {
-  if (busy || drag != None)
+  if (typing() || busy || drag != None)
     return;
   if ((e->pointingDevice()->type() == QInputDevice::DeviceType::TouchPad ||
        (e->phase() != Qt::NoScrollPhase && !e->pixelDelta().isNull() &&
@@ -461,7 +518,7 @@ void Backend::wheelEvent(QWheelEvent *e) {
     doc.center -=
         QPointF(e->pixelDelta().isNull() ? e->angleDelta() : e->pixelDelta()) /
         doc.zoom;
-    update();
+    emit changed();
   } else
     magnify(std::pow(1.0016, e->angleDelta().y() ? e->angleDelta().y()
                                                  : e->pixelDelta().y()),
@@ -478,7 +535,7 @@ bool Backend::eventFilter(QObject *, QEvent *e) {
     if (key->key() == Qt::Key_Space && !key->isAutoRepeat())
       space = type == QEvent::KeyPress;
   }
-  if (busy || !isEnabled())
+  if (typing() || busy || !isEnabled())
     return false;
   if (type == QEvent::NativeGesture && drag == None) {
     auto g = static_cast<QNativeGestureEvent *>(e);
@@ -491,7 +548,7 @@ bool Backend::eventFilter(QObject *, QEvent *e) {
     }
     if (g->gestureType() == Qt::PanNativeGesture) {
       doc.center -= g->delta() / doc.zoom;
-      update();
+      emit changed();
       return true;
     }
   }
@@ -499,6 +556,12 @@ bool Backend::eventFilter(QObject *, QEvent *e) {
       type == QEvent::TabletRelease) {
     auto t = static_cast<QTabletEvent *>(e);
     auto p = mapFromScene(t->position());
+    if (type == QEvent::TabletPress) {
+      auto *bar = parentItem()->findChild<QQuickItem *>("selectionBar");
+      if (bar && bar->isVisible() &&
+          bar->contains(bar->mapFromScene(t->position())))
+        return false;
+    }
     if (type == QEvent::TabletPress && contains(p))
       press(p, t->button(), t->modifiers(),
             t->pointerType() == QPointingDevice::PointerType::Eraser);
@@ -528,9 +591,21 @@ void Backend::paint(QPainter *p) {
     for (double y = std::ceil(visible.top() / step) * step;
          y < visible.bottom(); y += step)
       p->drawPoint(QPointF(x, y));
-  doc.render(p, colors, accent, paper, true, visible,
-             mode == 0 ? selection : QSet<int>{}, mark);
-  if (drag == Box) {
+  doc.render(p, colors, accent, paper, true, visible, {}, editing);
+  if (mode == 0 && selected() && !typing()) {
+    p->setPen(QPen(accent, 1.3 / doc.zoom));
+    for (auto &c : std::as_const(doc.cards))
+      if (selection.contains(c.id))
+        p->drawRect(c.box);
+    for (int i : marks)
+      p->drawRect(doc.lines.at(i).bounds());
+    auto box = boundsOfSelection();
+    p->drawRect(box);
+    double d = 5 / doc.zoom;
+    p->fillRect(QRectF(box.bottomRight() - QPointF(d, d), QSizeF(2 * d, 2 * d)),
+                accent);
+  }
+  if (drag == Box || drag == TextBox) {
     p->setPen(QPen(accent, 1 / doc.zoom));
     auto fill = accent;
     fill.setAlphaF(.12);
@@ -540,7 +615,7 @@ void Backend::paint(QPainter *p) {
 }
 
 void Backend::publish(QString type, bool look, bool include) {
-  if (busy || drag != None)
+  if (typing() || busy || drag != None)
     return;
   format = type;
   layout = look;
@@ -560,48 +635,4 @@ int Backend::findMark(QPointF p) const {
         return i;
     }
   return -1;
-}
-void Backend::edit(bool caption) {
-  if (caption && single()) {
-    for (auto &c : doc.cards)
-      if (selection.contains(c.id)) {
-        editing = -3;
-        emit editor(2, c.caption, 0, 1, "", false);
-        return;
-      }
-  } else if (mark >= 0) {
-    editing = mark;
-    auto s = doc.lines[mark];
-    emit editor(s.text.isEmpty() ? 0 : 1, s.text, s.ink, s.width, s.font,
-                s.bold);
-  }
-}
-void Backend::apply(QString text, int color, double size, QString family,
-                    bool bold) {
-  auto old = doc;
-  if (editing == -3) {
-    for (auto &c : doc.cards)
-      if (selection.contains(c.id))
-        c.caption = text;
-  } else {
-    if (editing == -2) {
-      if (text.trimmed().isEmpty())
-        return;
-      tool(0);
-      selection.clear();
-      mark = doc.lines.size();
-      doc.lines.append({color, hit(textAt), size, {textAt}});
-    } else if (editing < 0 || editing >= doc.lines.size())
-      return;
-    auto &s = doc.lines[mark];
-    s.text = text;
-    s.ink = color;
-    s.width = size;
-    s.font = family;
-    s.bold = bold;
-    doc.mask |= 1 << color;
-    doc.show = true;
-  }
-  editing = -1;
-  commit(old);
 }

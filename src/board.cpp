@@ -40,6 +40,8 @@ void Board::transform(Card &c, QRectF r) {
       for (auto &p : s.points)
         p = r.topLeft() + (p - c.box.topLeft()) * ratio;
       s.width *= ratio;
+      if (s.frame.isValid())
+        s.frame *= ratio;
     }
   c.box = r;
 }
@@ -175,7 +177,8 @@ QString Board::save(const QString &path) const {
         manual.contains(c.id)
             ? QJsonArray{manual[c.id].x(), manual[c.id].y(),
                          manual[c.id].width(), manual[c.id].height()}
-            : QJsonArray{}});
+            : QJsonArray{},
+        c.flipped});
   }
   for (const auto &s : lines) {
     QJsonArray a{s.ink, s.anchor, s.width};
@@ -183,7 +186,8 @@ QString Board::save(const QString &path) const {
       a.append(p.x());
       a.append(p.y());
     }
-    a.append(QJsonArray{s.text, s.font, s.bold});
+    a.append(QJsonArray{s.text, s.font, s.bold, s.frame.width(),
+                        s.frame.height(), s.border});
     marks.append(a);
   }
   QSaveFile f(path);
@@ -254,6 +258,7 @@ QString Board::load(const QString &path, Board &result) {
                     a.at(5).toString(),
                     {a.at(6).toString(),
                      QByteArray::fromBase64(a.at(7).toString().toLatin1())}});
+    b.cards.last().flipped = a.at(9).toBool();
     auto r = a.at(8).toArray();
     if (!r.empty()) {
       if (!valid(r.at(0)) || !valid(r.at(1)) || !valid(r.at(2)) ||
@@ -272,6 +277,12 @@ QString Board::load(const QString &path, Board &result) {
       s.text = style.at(0).toString();
       s.font = style.at(1).toString();
       s.bold = style.at(2).toBool();
+      if (style.at(3).toDouble() > 0 && style.at(4).toDouble() > 0) {
+        if (!valid(style.at(3)) || !valid(style.at(4)))
+          return invalid;
+        s.frame = {style.at(3).toDouble(), style.at(4).toDouble()};
+      }
+      s.border = style.at(5).toBool();
     }
     if (s.ink < 0 || s.ink >= 8 || !ids.contains(s.anchor) || !valid(a.at(2)) ||
         s.width <= 0 || a.size() < 5 || a.size() % 2 == 0)

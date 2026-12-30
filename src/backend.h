@@ -7,7 +7,8 @@ class Backend : public QQuickPaintedItem {
   Q_OBJECT
   Q_PROPERTY(bool lookbook READ lookbook NOTIFY changed)
   Q_PROPERTY(bool single READ single NOTIFY changed)
-  Q_PROPERTY(int mark MEMBER mark NOTIFY changed)
+  Q_PROPERTY(QVariantMap info READ info NOTIFY changed)
+  Q_PROPERTY(bool typing READ typing NOTIFY changed)
   Q_PROPERTY(QColor paper MEMBER paper NOTIFY paletteChanged)
   Q_PROPERTY(int count READ count NOTIFY changed)
   Q_PROPERTY(bool empty READ empty NOTIFY changed)
@@ -31,12 +32,22 @@ public:
   bool empty() const { return !count() && doc.lines.empty(); }
   bool dirty() const { return !(doc == saved); }
   QString name() const;
-  bool selected() const { return mark >= 0 || !selection.empty(); }
+  bool selected() const { return !marks.empty() || !selection.empty(); }
   bool single() const { return selection.size() == 1; }
   bool lookbook() const { return !doc.manual.isEmpty(); }
   Q_INVOKABLE void edit(bool caption = false);
-  Q_INVOKABLE void apply(QString text, int color, double size, QString family,
-                         bool bold);
+  QVariantMap info() const;
+  bool typing() const { return editing >= 0; }
+  Q_INVOKABLE void extract();
+  Q_INVOKABLE void copyColors(QString);
+  static QVariantList palette(const QList<QImage> &);
+  Q_INVOKABLE void style(QString, QVariant);
+  Q_INVOKABLE void endText(QString, bool cancel = false);
+  Q_INVOKABLE void caption(QString);
+  QRectF boundsOfSelection() const;
+  void extra(QString);
+  void transformSelection(QPointF, double);
+
   Q_INVOKABLE void publish(QString type, bool layout, bool captions);
   int findMark(QPointF p) const;
   bool canUndo() const { return !past.empty(); }
@@ -54,8 +65,9 @@ public:
   void insert(const QList<QImage> &, QPointF, QList<Source> sources = {});
   void paint(QPainter *) override;
 signals:
-  void editor(int kind, QString value, int color, double size, QString family,
-              bool bold);
+  void paletteReady(QVariantList colors);
+  void beginText(QString value);
+  void captionRequested(QString value);
   void changed();
   void paletteChanged();
   void message(QString text);
@@ -78,7 +90,11 @@ private:
   FilePicker *picker;
   QString path, format;
   QColor paper;
-  int mark = -1, editing = -1;
+  QSet<int> marks;
+  int editing = -1;
+  Board prior;
+  QRectF initial;
+  bool onlyMarks = false;
   bool layout = false, captions = false;
   QPointF textAt;
   bool adding = false, busy = false, space = false, hover = false;
@@ -86,7 +102,7 @@ private:
   QColor accent, foreground;
   QVariantList colors;
   QPointF pointer, start, origin, target;
-  enum Drag { None, Pan, Move, Scale, Box, MoveMark, Draw, Erase } drag = None;
+  enum Drag { None, Pan, Move, Scale, Box, TextBox, Draw, Erase } drag = None;
   QPointF world(QPointF p) const {
     return doc.center + (p - boundingRect().center()) / doc.zoom;
   }

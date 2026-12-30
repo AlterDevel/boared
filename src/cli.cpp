@@ -20,7 +20,7 @@ int command(QStringList args) {
                   "| export FILE.boared OUTPUT [--manual|--lookbook] "
                   "[--captions] [--sources] | check FILE.boared | skill "
                   "install [--json]"
-                : "Boared 0.2.0")
+                : "Boared 0.3.0")
         << Qt::endl;
     return 0;
   }

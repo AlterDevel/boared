@@ -27,7 +27,11 @@ ApplicationWindow {
         property: "paper"
         value: theme.background
     }
-    readonly property bool ready: !editBox.visible && !exportsBox.visible && !help.visible && !confirm.visible && !backend.busy
+    function refocus() {
+        if (backend.typing)
+            inlineText.forceActiveFocus();
+    }
+    readonly property bool ready: !backend.typing && !paletteBox.visible && !editBox.visible && !exportsBox.visible && !help.visible && !confirm.visible && !backend.busy
     property bool forceClose: false
     property string pending: "open"
     function openBoard(next = "open") {
@@ -38,6 +42,8 @@ ApplicationWindow {
             backend.action(next);
     }
     onClosing: close => {
+        if (backend.typing)
+            backend.endText(inlineText.text);
         if (backend.busy || editBox.visible) {
             close.accepted = false;
             return;
@@ -72,7 +78,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "?"
-        enabled: !editBox.visible && !exportsBox.visible && !confirm.visible
+        enabled: !backend.typing && !paletteBox.visible && !editBox.visible && !exportsBox.visible && !confirm.visible
         onActivated: help.visible ? help.close() : help.open()
     }
     Shortcut {
@@ -253,13 +259,43 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Return"
-        enabled: win.ready && backend.mark >= 0
+        enabled: win.ready && backend.info.text
         onActivated: backend.edit()
     }
     Shortcut {
         sequence: "Ctrl+E"
         enabled: win.ready && !backend.empty
         onActivated: exportsBox.open()
+    }
+    Shortcut {
+        sequence: "Ctrl+D"
+        enabled: win.ready
+        onActivated: backend.action("duplicate")
+    }
+    Shortcut {
+        sequence: "Ctrl+]"
+        enabled: win.ready
+        onActivated: backend.action("front")
+    }
+    Shortcut {
+        sequence: "Ctrl+["
+        enabled: win.ready
+        onActivated: backend.action("back")
+    }
+    Shortcut {
+        sequence: "M"
+        enabled: win.ready
+        onActivated: backend.action("flip")
+    }
+    Shortcut {
+        sequence: "I"
+        enabled: win.ready
+        onActivated: backend.tool(5)
+    }
+    Shortcut {
+        sequence: "P"
+        enabled: win.ready
+        onActivated: backend.extract()
     }
     component Txt: Text {
         color: theme.foreground
@@ -342,9 +378,10 @@ ApplicationWindow {
         anchors.fill: parent
         LayoutMirroring.enabled: win.rtl
         LayoutMirroring.childrenInherit: true
-        enabled: win.ready
+        enabled: win.ready || backend.typing
         Rectangle {
             id: header
+            enabled: !backend.typing
             anchors.top: parent.top
             width: parent.width
             height: 60
@@ -412,9 +449,9 @@ ApplicationWindow {
                     onClicked: backend.action("redo")
                 }
                 Tool {
-                    label: backend.mark >= 0 ? qsTr("Edit") : qsTr("Caption")
-                    visible: backend.single || backend.mark >= 0
-                    onClicked: backend.edit(backend.mark < 0)
+                    label: qsTr("Caption")
+                    visible: backend.single
+                    onClicked: backend.edit(true)
                 }
                 Tool {
                     label: qsTr("Export")
@@ -440,6 +477,7 @@ ApplicationWindow {
         }
         Item {
             id: canvas
+            focus: true
             objectName: "canvas"
             anchors {
                 top: header.bottom
@@ -449,6 +487,242 @@ ApplicationWindow {
             }
             clip: true
             Component.onCompleted: backend.attach(canvas)
+            readonly property var info: backend.info
+            readonly property rect box: info.box
+            MouseArea {
+                anchors.fill: parent
+                z: 3
+                visible: backend.typing
+                acceptedButtons: Qt.AllButtons
+                onPressed: backend.endText(inlineText.text)
+            }
+            Rectangle {
+                id: editFrame
+                visible: backend.typing
+                z: 4
+                x: canvas.box.x
+                y: canvas.box.y
+                width: Math.max(canvas.box.width,inlineText.font.pixelSize*1.4)
+                height: Math.max(canvas.box.height, inlineText.contentHeight + inlineText.topPadding * 2)
+                color: Qt.alpha(theme.background, .68)
+                border.color: canvas.info.border ? inlineText.color : theme.accent
+                border.width: canvas.info.border ? 2 : 1
+                clip: true
+                TextEdit {
+                    id: inlineText
+                    enabled: backend.typing
+                    onEnabledChanged: if (!enabled) canvas.forceActiveFocus()
+                    objectName: "inlineText"
+                    anchors.fill: parent
+                    color: win.inks[Math.max(0, canvas.info.ink)]
+                    selectionColor: theme.accent
+                    selectedTextColor: theme.accentForeground
+                    font.pixelSize: Math.max(1, Math.round(canvas.info.size * backend.zoom))
+                    font.family: canvas.info.font
+                    font.bold: canvas.info.bold
+                    wrapMode: TextEdit.Wrap
+                    selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                    leftPadding: font.pixelSize * .2
+                    rightPadding: leftPadding
+                    topPadding: font.pixelSize * .15
+                    Keys.onEscapePressed: backend.endText(text, true)
+                    Keys.onPressed: event => {
+                        if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && (event.modifiers & Qt.ControlModifier)) {
+                            event.accepted = true;
+                            backend.endText(text);
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                id: bar
+                objectName: "selectionBar"
+                z: 6
+                visible: canvas.info.active && canvas.box.x + canvas.box.width >= 0 && canvas.box.x <= canvas.width && canvas.box.y + canvas.box.height >= 0 && canvas.box.y <= canvas.height
+                property var dataSet: canvas.info
+                width: Math.max(actions.visible ? actions.width : 0, styles.visible ? styles.width : 0) + 12
+                height: barColumn.height + 10
+                x: Math.max(3, Math.min(canvas.width - width - 3, canvas.box.x + canvas.box.width / 2 - width / 2))
+                y: Math.max(3, Math.min(canvas.height - height - 3, canvas.box.y > height + 12 ? canvas.box.y - height - 10 : canvas.box.y + canvas.box.height + 10))
+                radius: theme.radius
+                color: win.panel
+                border.color: Qt.alpha(theme.accent, .55)
+                MouseArea {
+                    anchors.fill: parent
+                }
+                Column {
+                    id: barColumn
+                    anchors.centerIn: parent
+                    spacing: 2
+                    Row {
+                        id: styles
+                        visible: bar.dataSet.marks > 0
+                        spacing: 2
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        Repeater {
+                            model: 8
+                            Tool {
+                                id: chip
+                                required property int index
+                                implicitWidth: 24
+                                active: bar.dataSet.ink === index
+                                hint: qsTr("Draw with color %1").arg(index + 1)
+                                onClicked: {
+                                    backend.style("ink", index);
+                                    win.refocus();
+                                }
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 17
+                                    height: 17
+                                    radius: 9
+                                    color: win.inks[chip.index]
+                                    border.color: chip.active ? theme.foreground : "transparent"
+                                    border.width: 2
+                                }
+                            }
+                        }
+                        Tool {
+                            visible: bar.dataSet.stroke
+                            glyph: "M3 10H17"
+                            hint: qsTr("Stroke width")
+                            onClicked: backend.style("width", Math.max(.25, bar.dataSet.width - 1))
+                        }
+                        Txt {
+                            visible: bar.dataSet.stroke
+                            text: Number(bar.dataSet.width.toFixed(1)) + " px"
+                            height: 36
+                        }
+                        Tool {
+                            visible: bar.dataSet.stroke
+                            glyph: win.plus
+                            hint: qsTr("Stroke width")
+                            onClicked: backend.style("width", bar.dataSet.width + 1)
+                        }
+                        ComboBox {
+                            id: fontList
+                            focusPolicy: Qt.NoFocus
+                            objectName: "fonts"
+                            visible: bar.dataSet.text
+                            width: 144
+                            height: 36
+                            Material.roundedScale: theme.radius
+                            model: ["Inter", "Noto Serif", "Adwaita Mono", "Vazirmatn"]
+                            currentIndex: model.indexOf(bar.dataSet.font)
+                            displayText: bar.dataSet.font || "Inter"
+                            onActivated: {
+                                backend.style("font", currentText);
+                                win.refocus();
+                            }
+                        }
+                        Tool {
+                            visible: bar.dataSet.text
+                            label: "−"
+                            hint: qsTr("Text size")
+                            onClicked: {
+                                backend.style("size", Math.max(.5, bar.dataSet.size - 1));
+                                win.refocus();
+                            }
+                        }
+                        Txt {
+                            visible: bar.dataSet.text
+                            text: Number(bar.dataSet.size.toFixed(1))
+                            height: 36
+                        }
+                        Tool {
+                            visible: bar.dataSet.text
+                            label: "+"
+                            hint: qsTr("Text size")
+                            onClicked: {
+                                backend.style("size", bar.dataSet.size + 1);
+                                win.refocus();
+                            }
+                        }
+                        Tool {
+                            visible: bar.dataSet.text
+                            label: "B"
+                            active: bar.dataSet.bold
+                            hint: qsTr("Bold")
+                            onClicked: {
+                                backend.style("bold", !bar.dataSet.bold);
+                                win.refocus();
+                            }
+                        }
+                        Tool {
+                            visible: bar.dataSet.text
+                            glyph: "M2 3H18V17H2Z"
+                            active: bar.dataSet.border
+                            hint: qsTr("Border")
+                            onClicked: {
+                                backend.style("border", !bar.dataSet.border);
+                                win.refocus();
+                            }
+                        }
+                        Tool {
+                            visible: backend.typing
+                            label: "✓"
+                            primary: true
+                            hint: qsTr("Apply")
+                            onClicked: backend.endText(inlineText.text)
+                        }
+                    }
+                    Row {
+                        id: actions
+                        visible: !backend.typing
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 2
+                        Tool {
+                            visible: bar.dataSet.text && bar.dataSet.marks === 1
+                            label: qsTr("Edit")
+                            onClicked: backend.edit()
+                        }
+                        Tool {
+                            glyph: "M7 7H17V17H7Z M3 13V3H13"
+                            hint: qsTr("Duplicate")
+                            onClicked: backend.action("duplicate")
+                        }
+                        Tool {
+                            glyph: "M3 3H17 M5 11L10 6L15 11 M10 6V18"
+                            hint: qsTr("Bring to front")
+                            onClicked: backend.action("front")
+                        }
+                        Tool {
+                            glyph: "M3 17H17 M5 9L10 14L15 9 M10 14V2"
+                            hint: qsTr("Send to back")
+                            onClicked: backend.action("back")
+                        }
+                        Tool {
+                            visible: bar.dataSet.images > 0
+                            glyph: "M10 1V19 M7 5L2 15H7Z M13 5L18 15H13Z"
+                            hint: qsTr("Mirror")
+                            onClicked: backend.action("flip")
+                        }
+                        Tool {
+                            visible: bar.dataSet.images > 0
+                            label: qsTr("Palette")
+                            onClicked: backend.extract()
+                        }
+                        Tool {
+                            visible: bar.dataSet.images > 0
+                            glyph: "M3 17L4 13L13 4L16 7L7 16Z M10 4L16 10 M13 5L16 2L18 4L15 7"
+                            hint: qsTr("Sample color")
+                            onClicked: backend.tool(5)
+                        }
+                        Repeater {
+                            model: ["left", "top", "right", "bottom"]
+                            Tool {
+                                required property int index
+                                required property string modelData
+                                visible: bar.dataSet.images + bar.dataSet.marks > 1
+                                glyph: ["M2 2V18 M6 6H18 M6 14H12", "M2 2H18 M6 6V18 M14 6V12", "M18 2V18 M2 6H14 M8 14H14", "M2 18H18 M6 2V14 M14 8V14"][index]
+                                hint: [qsTr("Align left"), qsTr("Align top"), qsTr("Align right"), qsTr("Align bottom")][index]
+                                onClicked: backend.action(modelData)
+                            }
+                        }
+                    }
+                }
+            }
         }
         DropArea {
             anchors.fill: canvas
@@ -524,6 +798,7 @@ ApplicationWindow {
         }
         Rectangle {
             id: tools
+            enabled: !backend.typing
             anchors.bottom: footer.top
             width: parent.width
             height: 54
@@ -624,6 +899,7 @@ ApplicationWindow {
         }
         Rectangle {
             id: footer
+            enabled: !backend.typing
             anchors.bottom: parent.bottom
             width: parent.width
             height: 42
@@ -787,7 +1063,7 @@ ApplicationWindow {
                     columnSpacing: 24
                     rowSpacing: 8
                     Repeater {
-                        model: [["Ctrl+I / Ctrl+V", qsTr("Add / paste images")], ["V / H", qsTr("Select / pan")], ["Ctrl+O", qsTr("Open board")], ["D / E", qsTr("Draw / erase stroke")], ["Ctrl+S", qsTr("Save board")], ["1 – 8", qsTr("Choose ink")], ["Ctrl+Shift+S", qsTr("Save as")], ["A", qsTr("Toggle annotations")], ["Ctrl+Z", qsTr("Undo")], ["F", qsTr("Focus selection")], ["Ctrl+Shift+Z", qsTr("Redo")], ["Ctrl+F", qsTr("Fit all")], ["Ctrl+A", qsTr("Select all")], ["+ (=) / − / 0", qsTr("Zoom in / out / reset")], ["Del", qsTr("Delete selection")], ["L / Ctrl+P", qsTr("Arrange images")], ["Esc", qsTr("Clear selection / exit tool")], ["? / Q", qsTr("Help / quit")], ["Ctrl+N", qsTr("New board")], ["T", qsTr("Text box")], ["C", qsTr("Caption")], ["Return", qsTr("Edit annotation")], ["Ctrl+E", qsTr("Export")]]
+                        model: [["Ctrl+I / Ctrl+V", qsTr("Add / paste images")], ["V / H", qsTr("Select / pan")], ["Ctrl+O", qsTr("Open board")], ["D / E", qsTr("Draw / erase stroke")], ["Ctrl+S", qsTr("Save board")], ["1 – 8", qsTr("Choose ink")], ["Ctrl+Shift+S", qsTr("Save as")], ["A", qsTr("Toggle annotations")], ["Ctrl+Z", qsTr("Undo")], ["F", qsTr("Focus selection")], ["Ctrl+Shift+Z", qsTr("Redo")], ["Ctrl+F", qsTr("Fit all")], ["Ctrl+A", qsTr("Select all")], ["+ (=) / − / 0", qsTr("Zoom in / out / reset")], ["Del", qsTr("Delete selection")], ["L / Ctrl+P", qsTr("Arrange images")], ["Esc", qsTr("Clear selection / exit tool")], ["? / Q", qsTr("Help / quit")], ["Ctrl+N", qsTr("New board")], ["T", qsTr("Text box")], ["C", qsTr("Caption")], ["Return", qsTr("Edit annotation")], ["Ctrl+E", qsTr("Export")], ["Ctrl+D", qsTr("Duplicate")], ["Ctrl+]", qsTr("Bring to front")], ["Ctrl+[", qsTr("Send to back")], ["M", qsTr("Mirror")], ["I", qsTr("Sample color")], ["P", qsTr("Image palette")], ["Alt + drag", qsTr("Select annotations")], ["Ctrl+Enter", qsTr("Apply")]]
                         RowLayout {
                             required property var modelData
                             Layout.fillWidth: true
@@ -822,7 +1098,7 @@ ApplicationWindow {
                     wrapMode: Text.Wrap
                     lineHeight: 1.35
                     color: win.muted
-                    text: qsTr("Drag to move or box-select. Shift-click to group images. Drag the lower-right handle to resize. Double-click to focus.") + "\n" + qsTr("Pan with Space-drag, middle or right drag, or two fingers. Zoom with the wheel or pinch.") + "\n" + qsTr("Draw with a pen or mouse. Marks started on an image follow it. Use the eye beside each ink to hide its marks.")
+                    text: qsTr("Drag to select images and marks. Alt-drag for marks only. Shift-click to add or remove items. Drag the corner to scale. With T, draw a box and type.") + "\n" + qsTr("Pan with Space-drag, middle or right drag, or two fingers. Zoom with the wheel or pinch.") + "\n" + qsTr("Draw with a pen or mouse. Marks started on an image follow it. Use the eye beside each ink to hide its marks.")
                 }
             }
         }
@@ -905,105 +1181,37 @@ ApplicationWindow {
     }
     Connections {
         target: backend
-        function onEditor(kind, value, color, size, family, bold) {
-            editBox.kind = kind;
-            editBox.ink = color;
-            content.text = value;
-            sizeField.text = String(Number(size.toPrecision(4)));
-            fontChoice.currentIndex = Math.max(0, fontChoice.find(family));
-            strong.checked = bold;
+        function onCaptionRequested(value) {
+            captionField.text = value;
             editBox.open();
+        }
+        function onBeginText(value) {
+            inlineText.text = value;
+            inlineText.forceActiveFocus();
+            inlineText.cursorPosition = value.length;
+        }
+        function onPaletteReady(colors) {
+            paletteBox.samples = colors;
+            paletteBox.open();
         }
     }
     Sheet {
         id: editBox
-        objectName: "editor"
-        width: 480
-        property int kind: 0
-        property int ink: 0
-        onOpened: if (kind !== 0)
-            content.forceActiveFocus()
+        width: 420
+        onOpened: captionField.forceActiveFocus()
         contentItem: ColumnLayout {
             spacing: 12
-            LayoutMirroring.enabled: win.rtl
-            LayoutMirroring.childrenInherit: true
             Txt {
-                text: editBox.kind === 2 ? qsTr("Caption") : editBox.kind === 1 ? qsTr("Text box") : qsTr("Edit stroke")
+                text: qsTr("Caption")
                 font.bold: true
-                font.pixelSize: 21
             }
-            ScrollView {
-                visible: editBox.kind !== 0
+            TextField {
+                id: captionField
                 Layout.fillWidth: true
-                Layout.preferredHeight: 100
-                clip: true
-                TextArea {
-                    id: content
-                    objectName: "content"
-                    wrapMode: TextEdit.Wrap
-                    Material.roundedScale: theme.radius
-                    font.family: editBox.kind === 1 ? fontChoice.currentText : win.font.family
-                    font.bold: editBox.kind === 1 && strong.checked
-                }
-            }
-            RowLayout {
-                visible: editBox.kind === 1
-                ComboBox {
-                    id: fontChoice
-                    Layout.fillWidth: true
-                    objectName: "fonts"
-                    model: ["Sans Serif", ...Qt.fontFamilies()]
-                    Material.roundedScale: theme.radius
-                }
-                CheckBox {
-                    id: strong
-                    text: qsTr("Bold")
-                }
-            }
-            RowLayout {
-                visible: editBox.kind !== 2
-                Txt {
-                    text: editBox.kind === 1 ? qsTr("Text size") : qsTr("Stroke width")
-                }
-                TextField {
-                    id: sizeField
-                    Layout.preferredWidth: 110
-                    Material.roundedScale: theme.radius
-                    validator: DoubleValidator {
-                        bottom: 0.000001
-                        top: 1000000000
-                        locale: "C"
-                    }
-                }
-                Tool {
-                    label: "−"
-                    onClicked: sizeField.text = String(Math.max(.1, Number(sizeField.text) - 1))
-                }
-                Tool {
-                    label: "+"
-                    onClicked: sizeField.text = String(Number(sizeField.text) + 1)
-                }
-            }
-            Row {
-                spacing: 8
-                visible: editBox.kind !== 2
-                Repeater {
-                    model: 8
-                    Tool {
-                        id: choice
-                        required property int index
-                        active: editBox.ink === index
-                        onClicked: editBox.ink = index
-                        Rectangle {
-                            width: 22
-                            height: 22
-                            radius: 11
-                            anchors.centerIn: parent
-                            color: win.inks[choice.index]
-                            border.color: choice.active ? theme.foreground : "transparent"
-                            border.width: 2
-                        }
-                    }
+                Material.roundedScale: theme.radius
+                onAccepted: {
+                    backend.caption(text);
+                    editBox.close();
                 }
             }
             RowLayout {
@@ -1016,12 +1224,76 @@ ApplicationWindow {
                 }
                 Tool {
                     label: qsTr("Apply")
-                    objectName: "apply"
                     primary: true
-                    enabled: editBox.kind === 2 || (sizeField.acceptableInput && Number(sizeField.text) > 0 && (editBox.kind !== 1 || content.text.trim().length > 0))
                     onClicked: {
-                        backend.apply(editBox.kind === 0 ? "" : content.text, editBox.ink, Number(sizeField.text), fontChoice.currentText, strong.checked);
+                        backend.caption(captionField.text);
                         editBox.close();
+                    }
+                }
+            }
+        }
+    }
+    Sheet {
+        id: paletteBox
+        property var samples: []
+        objectName: "palette"
+        width: Math.max(360, 48 + samples.length * 104)
+        contentItem: ColumnLayout {
+            spacing: 16
+            Txt {
+                text: qsTr("Image palette")
+                font.pixelSize: 20
+                font.bold: true
+            }
+            Row {
+                spacing: 4
+                Repeater {
+                    model: paletteBox.samples
+                    Rectangle {
+                        required property var modelData
+                        width: 100
+                        height: 126
+                        color: modelData.hex
+                        radius: theme.radius
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: 8
+                            Txt {
+                                text: modelData.hex
+                                color: modelData.darkText ? "black" : "white"
+                                font.bold: true
+                            }
+                            Txt {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: modelData.share + "%"
+                                color: modelData.darkText ? "black" : "white"
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                backend.copyColors(parent.modelData.hex);
+                                paletteBox.close();
+                            }
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Item {
+                    Layout.fillWidth: true
+                }
+                Tool {
+                    label: qsTr("Close")
+                    onClicked: paletteBox.close()
+                }
+                Tool {
+                    label: qsTr("Copy all")
+                    primary: true
+                    onClicked: {
+                        backend.copyColors(paletteBox.samples.map(s => s.hex).join(" "));
+                        paletteBox.close();
                     }
                 }
             }

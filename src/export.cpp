@@ -18,12 +18,27 @@ static QRectF textArea(const Stroke &s) {
       QRectF(0, 0, 100000, 100000), Qt::AlignLeft | Qt::AlignTop, s.text);
 }
 QRectF Stroke::bounds() const {
-  if (!text.isEmpty())
+  if (frame.isValid()) {
+    auto size = frame;
+    if (!text.isEmpty()) {
+      double w = qMax(100., frame.width() * 100 / width - 40);
+      double h = QFontMetricsF(face(*this))
+                     .boundingRect(QRectF(0, 0, w, 1000000),
+                                   Qt::AlignLeft | Qt::AlignTop |
+                                       Qt::TextWordWrap | Qt::TextWrapAnywhere,
+                                   text)
+                     .height();
+      size.setWidth(qMax(frame.width(), 1.4 * width));
+      size.setHeight(qMax(frame.height(), (h + 32) * width / 100));
+    }
+    return QRectF(points.first(), size);
+  }
+  if (isText())
     return QRectF(points.first(), textArea(*this).size() * (width / 100));
   return points.boundingRect().adjusted(-width, -width, width, width);
 }
 bool Stroke::touches(QPointF p, double margin) const {
-  if (!text.isEmpty())
+  if (isText())
     return bounds().adjusted(-margin, -margin, margin, margin).contains(p);
   auto a = points.first();
   for (auto b : points) {
@@ -41,14 +56,26 @@ bool Stroke::touches(QPointF p, double margin) const {
   return false;
 }
 void Stroke::paint(QPainter *p, QColor color) const {
-  if (!text.isEmpty()) {
+  if (isText()) {
     p->save();
     p->translate(points.first());
+    QRectF box({}, bounds().size());
+    if (border) {
+      p->setPen(QPen(color, width / 16));
+      p->drawRect(box);
+    }
     p->scale(width / 100, width / 100);
     p->setFont(face(*this));
     p->setPen(color);
-    p->drawText(QRectF(0, 0, 100000, 100000), Qt::AlignLeft | Qt::AlignTop,
-                text);
+    if (frame.isValid()) {
+      QRectF area({}, box.size() * (100 / width));
+      p->drawText(area.adjusted(20, 15, -20, -15),
+                  Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap |
+                      Qt::TextWrapAnywhere,
+                  text);
+    } else
+      p->drawText(QRectF(0, 0, 100000, 100000), Qt::AlignLeft | Qt::AlignTop,
+                  text);
     p->restore();
     return;
   }
@@ -59,14 +86,20 @@ void Stroke::paint(QPainter *p, QColor color) const {
     p->drawPolyline(points);
 }
 void Board::render(QPainter *p, const QVariantList &colors, QColor fg,
-                   QColor bg, bool captions, QRectF visible,
-                   QSet<int> selection, int mark) const {
+                   QColor bg, bool captions, QRectF visible, QSet<int>,
+                   int skip) const {
   p->setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform |
                     QPainter::TextAntialiasing);
   for (auto &c : cards) {
     if (!visible.intersects(c.box))
       continue;
+    p->save();
+    if (c.flipped) {
+      p->translate(c.box.center().x() * 2, 0);
+      p->scale(-1, 1);
+    }
     p->drawImage(c.box, c.image);
+    p->restore();
     if (captions && !c.caption.isEmpty()) {
       p->save();
       p->translate(c.box.bottomLeft());
@@ -86,26 +119,14 @@ void Board::render(QPainter *p, const QVariantList &colors, QColor fg,
       p->drawText(QRectF(16, -h + 12, w - 32, h), flags, c.caption);
       p->restore();
     }
-    if (selection.contains(c.id)) {
-      p->setPen(QPen(fg, 2 / zoom));
-      p->drawRect(c.box);
-      double d = 5 / zoom;
-      p->fillRect(
-          QRectF(c.box.bottomRight() - QPointF(d, d), QSizeF(2 * d, 2 * d)),
-          fg);
-    }
   }
   if (show)
     for (int i = 0; i < lines.size(); i++) {
       const auto &s = lines[i];
       if (!(mask & (1 << s.ink)))
         continue;
-      s.paint(p, colors.value(s.ink, fg).value<QColor>());
-      if (i == mark) {
-        p->setPen(QPen(fg, 1.5 / zoom, Qt::DashLine));
-        double d = 5 / zoom;
-        p->drawRect(s.bounds().adjusted(-d, -d, d, d));
-      }
+      if (i != skip)
+        s.paint(p, colors.value(s.ink, fg).value<QColor>());
     }
 }
 QString Board::output(QString path, QString type, bool captions,

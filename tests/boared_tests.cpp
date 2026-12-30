@@ -250,6 +250,16 @@ private slots:
             else QVERIFY(QFileInfo(dest).size()>100);
         }
     }
+    void sampledColors(){
+        QImage large(600,600,QImage::Format_ARGB32),small(10,10,QImage::Format_ARGB32);
+        large.fill(Qt::red);small.fill(Qt::blue);
+        auto result=Backend::palette({large,small});
+        QCOMPARE(result.size(),2);
+        for(auto v:result)QCOMPARE(v.toMap()["share"].toInt(),50);
+        small.fill(Qt::transparent);QVERIFY(Backend::palette({small}).empty());
+        small.setPixelColor(2,2,Qt::green);
+        QCOMPARE(Backend::palette({small}).first().toMap()["hex"].toString(),QString("#00FF00"));
+    }
     void portableBoard(){
         QTemporaryDir dir;
         Board b,loaded;
@@ -544,21 +554,41 @@ private slots:
         QCoreApplication::sendEvent(window,&wheel);
         QVERIFY(backend.zoom()>1.25);
         QTest::keyClick(window,Qt::Key_T);
-        QTest::mouseClick(window,Qt::LeftButton,{},center);
-        auto editor=window->findChild<QObject*>("editor");
-        QTRY_VERIFY(editor->property("opened").toBool());
+        drag(center,{230,90});
+        QVERIFY(backend.typing());
         auto fonts=window->findChild<QObject*>("fonts");
-        QVERIFY(fonts->property("count").toInt()>1);
-        if(qEnvironmentVariableIsSet("BOARED_EDITOR_SHOT"))window->grabWindow().save(qEnvironmentVariable("BOARED_EDITOR_SHOT"));
-        auto content=window->findChild<QObject*>("content");
+        QCOMPARE(fonts->property("count").toInt(),4);
+        auto content=window->findChild<QObject*>("inlineText");
         QVERIFY(content);
         QTest::keyClick(window,Qt::Key_D);
         QCOMPARE(content->property("text").toString(),QString("d"));
-        auto apply=window->findChild<QQuickItem*>("apply");
-        QVERIFY(apply);
-        QTest::mouseClick(window,Qt::LeftButton,{},apply->mapToScene(apply->boundingRect().center()).toPoint());
-        QTRY_VERIFY(!editor->property("visible").toBool());
+        backend.style("border",true);
+        backend.style("bold",true);
+        backend.style("font","Noto Serif");
+        if(qEnvironmentVariableIsSet("BOARED_EDITOR_SHOT")){QTest::qWait(100);window->grabWindow().save(qEnvironmentVariable("BOARED_EDITOR_SHOT"));}
+        QTest::keyClick(window,Qt::Key_Return,Qt::ControlModifier);
+        QTRY_VERIFY(!backend.typing());
         QCOMPARE(backend.board().lines.last().text,QString("d"));
+        QVERIFY(backend.board().lines.last().border);
+        QCOMPARE(backend.board().lines.last().font,QString("Noto Serif"));
+        QTest::mousePress(window,Qt::LeftButton,Qt::AltModifier,center-QPoint(55,140));
+        QTest::mouseMove(window,center+QPoint(260,125));
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::AltModifier,center+QPoint(260,125));
+        QCOMPARE(backend.info()["marks"].toInt(),2);
+        QCOMPARE(backend.info()["images"].toInt(),0);
+        backend.style("ink",5);
+        for(auto&s:backend.board().lines)QCOMPARE(s.ink,5);
+        auto box=backend.info()["box"].toRectF();
+        drag(canvas->mapToScene(box.bottomRight()).toPoint(),{60,30});
+        QVERIFY(backend.info()["box"].toRectF().width()>box.width());
+        backend.action("duplicate");QCOMPARE(backend.board().lines.size(),4);
+        backend.action("delete");QCOMPARE(backend.board().lines.size(),2);
+        backend.action("all");backend.action("flip");QVERIFY(backend.board().cards.first().flipped);
+        backend.action("duplicate");QCOMPARE(backend.count(),2);
+        backend.action("back");QCOMPARE(backend.board().cards.first().id,2);
+        backend.action("front");QCOMPARE(backend.board().cards.last().id,2);
+        backend.action("all");backend.action("top");
+        QCOMPARE(backend.board().cards.first().box.top(),backend.board().cards.last().box.top());
         QTest::keyClick(window,Qt::Key_Q);
         auto *confirm=window->findChild<QObject *>("confirm");
         QTRY_VERIFY(confirm->property("opened").toBool());
