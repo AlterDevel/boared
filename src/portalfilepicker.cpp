@@ -100,9 +100,14 @@ void PortalFilePicker::open(bool images) {
               {{"multiple", images}, {"filters", QVariant::fromValue(filters)}},
               Action::Open);
 }
+void PortalFilePicker::folder() {
+  requestFile("OpenFile", tr("Choose folder"), {{"directory", true}},
+              Action::Export);
+}
 void PortalFilePicker::save(const QUrl &url) {
   QFileInfo f(url.toLocalFile());
-  requestFile("SaveFile", tr("Save board"),
+  requestFile("SaveFile",
+              f.suffix() == "boared" ? tr("Save board") : tr("Export"),
               {{"current_folder", portalPathBytes(f.absolutePath())},
                {"current_name", f.fileName()}},
               Action::Export);

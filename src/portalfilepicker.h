@@ -15,6 +15,7 @@ public:
   ~PortalFilePicker() override;
 
   void open(bool images) override;
+  void folder() override;
   void save(const QUrl &) override;
 private slots:
   void handleResponse(uint response, const QVariantMap &results);

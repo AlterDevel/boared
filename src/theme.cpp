@@ -212,3 +212,33 @@ void Theme::reload() {
         emit changed();
     }
 }
+
+// Preserve the original theme roles where distinct. Fill gaps in monochrome
+// palettes by choosing accent relatives far from all previously chosen inks.
+QVariantList Theme::inks() const {
+    QVariantList result;
+    QList<QColor> used{background(),foreground()};
+    auto separation = [&](QColor a) {
+        double nearest = 1e6;
+        for (auto b : used) {
+            double r = a.red()-b.red(), g = a.green()-b.green(), bl = a.blue()-b.blue();
+            nearest = qMin(nearest, r*r+g*g+bl*bl);
+        }
+        return nearest;
+    };
+    for (QColor candidate : QList<QColor>{color("red"), color("yellow"), color("cyan"), foreground(),
+                                         accent(),color("green"),color("magenta"),color("blue")}) {
+        if (result.size()!=3 && separation(candidate)<8100) {
+            double best=-1;
+            for (int i=0;i<36;i++) {
+                auto c=QColor::fromHslF(std::fmod(qMax(0.f,accent().hslHueF())+i/36.,1.),
+                                         qBound(.60f,accent().hslSaturationF(),.86f),light()?.40:.67);
+                double score=separation(c);
+                if (score>best) { best=score;candidate=c; }
+            }
+        }
+        result<<candidate;
+        used<<candidate;
+    }
+    return result;
+}

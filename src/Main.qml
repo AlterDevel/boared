@@ -21,8 +21,13 @@ ApplicationWindow {
     readonly property color edge: Qt.alpha(theme.foreground, .16)
     readonly property color panel: theme.colors.lighter_background || Qt.tint(theme.background, Qt.alpha(theme.foreground, .06))
     readonly property color muted: Qt.alpha(theme.foreground, .73)
-    readonly property var inks: [theme.colors.red, theme.colors.yellow, theme.colors.cyan, theme.foreground]
-    readonly property bool ready: !help.visible && !confirm.visible && !backend.busy
+    readonly property var inks: theme.inks
+    Binding {
+        target: backend
+        property: "paper"
+        value: theme.background
+    }
+    readonly property bool ready: !editBox.visible && !exportsBox.visible && !help.visible && !confirm.visible && !backend.busy
     property bool forceClose: false
     property string pending: "open"
     function openBoard(next = "open") {
@@ -33,7 +38,7 @@ ApplicationWindow {
             backend.action(next);
     }
     onClosing: close => {
-        if (backend.busy) {
+        if (backend.busy || editBox.visible) {
             close.accepted = false;
             return;
         }
@@ -67,7 +72,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "?"
-        enabled: !confirm.visible
+        enabled: !editBox.visible && !exportsBox.visible && !confirm.visible
         onActivated: help.visible ? help.close() : help.open()
     }
     Shortcut {
@@ -215,6 +220,47 @@ ApplicationWindow {
         enabled: win.ready
         onActivated: backend.action("out")
     }
+    Shortcut {
+        sequence: "5"
+        enabled: win.ready
+        onActivated: backend.tool(1, 4)
+    }
+    Shortcut {
+        sequence: "6"
+        enabled: win.ready
+        onActivated: backend.tool(1, 5)
+    }
+    Shortcut {
+        sequence: "7"
+        enabled: win.ready
+        onActivated: backend.tool(1, 6)
+    }
+    Shortcut {
+        sequence: "8"
+        enabled: win.ready
+        onActivated: backend.tool(1, 7)
+    }
+
+    Shortcut {
+        sequence: "T"
+        enabled: win.ready
+        onActivated: backend.tool(4)
+    }
+    Shortcut {
+        sequence: "C"
+        enabled: win.ready && backend.single
+        onActivated: backend.edit(true)
+    }
+    Shortcut {
+        sequence: "Return"
+        enabled: win.ready && backend.mark >= 0
+        onActivated: backend.edit()
+    }
+    Shortcut {
+        sequence: "Ctrl+E"
+        enabled: win.ready && !backend.empty
+        onActivated: exportsBox.open()
+    }
     component Txt: Text {
         color: theme.foreground
         font.pixelSize: 14
@@ -343,13 +389,13 @@ ApplicationWindow {
                 }
                 Tool {
                     glyph: "M2 6V16H18V6H9L7 3H2Z M2 8H18"
-                    label: win.width > 920 ? qsTr("Open") : ""
+                    label: win.width > 1070 ? qsTr("Open") : ""
                     hint: qsTr("Open board") + "   Ctrl+O"
                     onClicked: win.openBoard()
                 }
                 Tool {
                     glyph: "M3 3H14L17 6V17H3Z M6 3V8H13V3 M6 17V11H14V17"
-                    label: win.width > 920 ? qsTr("Save") : ""
+                    label: win.width > 1070 ? qsTr("Save") : ""
                     hint: qsTr("Save board") + "   Ctrl+S"
                     onClicked: backend.action("save")
                 }
@@ -366,6 +412,17 @@ ApplicationWindow {
                     onClicked: backend.action("redo")
                 }
                 Tool {
+                    label: backend.mark >= 0 ? qsTr("Edit") : qsTr("Caption")
+                    visible: backend.single || backend.mark >= 0
+                    onClicked: backend.edit(backend.mark < 0)
+                }
+                Tool {
+                    label: qsTr("Export")
+                    enabled: !backend.empty
+                    onClicked: exportsBox.open()
+                }
+                Tool {
+                    active: backend.lookbook
                     glyph: win.layoutIcon
                     label: qsTr("Lookbook")
                     enabled: backend.count > 0
@@ -493,7 +550,7 @@ ApplicationWindow {
                 }
                 Tool {
                     glyph: "M3 17L4 13L15 2L18 5L7 16Z M12 5L15 8"
-                    label: qsTr("Draw")
+                    label: win.width > 930 ? qsTr("Draw") : ""
                     active: backend.mode === 1
                     hint: "D"
                     onClicked: backend.tool(1)
@@ -504,16 +561,23 @@ ApplicationWindow {
                     hint: qsTr("Erase stroke") + "   E"
                     onClicked: backend.tool(3)
                 }
+                Tool {
+                    label: "T"
+                    hint: qsTr("Text box")
+                    active: backend.mode === 4
+                    onClicked: backend.tool(4)
+                }
                 Divider {}
                 Repeater {
-                    model: 4
+                    model: 8
                     Row {
                         id: inkLayer
                         required property int index
-                        rightPadding: 6
+                        rightPadding: win.width > 930 ? 5 : 0
                         property bool onLayer: !!(backend.mask & (1 << index))
                         Tool {
                             id: swatch
+                            implicitWidth: win.width > 930 ? 33 : 28
                             hint: qsTr("Draw with color %1").arg(parent.index + 1)
                             active: backend.mode === 1 && backend.ink === parent.index
                             onClicked: backend.tool(1, parent.index)
@@ -534,7 +598,7 @@ ApplicationWindow {
                             }
                         }
                         Tool {
-                            implicitWidth: 30
+                            implicitWidth: win.width > 930 ? 26 : 21
                             glyph: win.eye + (parent.onLayer ? "" : " M2 2L18 18")
                             opacity: parent.onLayer && backend.shown ? 1 : .48
                             hint: qsTr("Toggle color %1").arg(parent.index + 1)
@@ -545,7 +609,7 @@ ApplicationWindow {
                 Divider {}
                 Tool {
                     glyph: win.eye + (backend.shown ? "" : " M2 2L18 18")
-                    label: win.width > 900 ? qsTr("Annotations") : ""
+                    label: win.width > 1030 ? qsTr("Annotations") : ""
                     hint: qsTr("Toggle annotations") + "   A"
                     active: backend.shown
                     onClicked: backend.toggle(-1)
@@ -723,7 +787,7 @@ ApplicationWindow {
                     columnSpacing: 24
                     rowSpacing: 8
                     Repeater {
-                        model: [["Ctrl+I / Ctrl+V", qsTr("Add / paste images")], ["V / H", qsTr("Select / pan")], ["Ctrl+O", qsTr("Open board")], ["D / E", qsTr("Draw / erase stroke")], ["Ctrl+S", qsTr("Save board")], ["1 – 4", qsTr("Choose ink")], ["Ctrl+Shift+S", qsTr("Save as")], ["A", qsTr("Toggle annotations")], ["Ctrl+Z", qsTr("Undo")], ["F", qsTr("Focus selection")], ["Ctrl+Shift+Z", qsTr("Redo")], ["Ctrl+F", qsTr("Fit all")], ["Ctrl+A", qsTr("Select all")], ["+ (=) / − / 0", qsTr("Zoom in / out / reset")], ["Del", qsTr("Delete selection")], ["L / Ctrl+P", qsTr("Arrange images")], ["Esc", qsTr("Clear selection / exit tool")], ["? / Q", qsTr("Help / quit")], ["Ctrl+N", qsTr("New board")]]
+                        model: [["Ctrl+I / Ctrl+V", qsTr("Add / paste images")], ["V / H", qsTr("Select / pan")], ["Ctrl+O", qsTr("Open board")], ["D / E", qsTr("Draw / erase stroke")], ["Ctrl+S", qsTr("Save board")], ["1 – 8", qsTr("Choose ink")], ["Ctrl+Shift+S", qsTr("Save as")], ["A", qsTr("Toggle annotations")], ["Ctrl+Z", qsTr("Undo")], ["F", qsTr("Focus selection")], ["Ctrl+Shift+Z", qsTr("Redo")], ["Ctrl+F", qsTr("Fit all")], ["Ctrl+A", qsTr("Select all")], ["+ (=) / − / 0", qsTr("Zoom in / out / reset")], ["Del", qsTr("Delete selection")], ["L / Ctrl+P", qsTr("Arrange images")], ["Esc", qsTr("Clear selection / exit tool")], ["? / Q", qsTr("Help / quit")], ["Ctrl+N", qsTr("New board")], ["T", qsTr("Text box")], ["C", qsTr("Caption")], ["Return", qsTr("Edit annotation")], ["Ctrl+E", qsTr("Export")]]
                         RowLayout {
                             required property var modelData
                             Layout.fillWidth: true
@@ -759,6 +823,206 @@ ApplicationWindow {
                     lineHeight: 1.35
                     color: win.muted
                     text: qsTr("Drag to move or box-select. Shift-click to group images. Drag the lower-right handle to resize. Double-click to focus.") + "\n" + qsTr("Pan with Space-drag, middle or right drag, or two fingers. Zoom with the wheel or pinch.") + "\n" + qsTr("Draw with a pen or mouse. Marks started on an image follow it. Use the eye beside each ink to hide its marks.")
+                }
+            }
+        }
+    }
+
+    Sheet {
+        id: exportsBox
+        objectName: "exports"
+        width: 448
+        property string format: "pdf"
+        property bool look: false
+        property bool captions: true
+        onAboutToShow: look = backend.lookbook
+        contentItem: ColumnLayout {
+            LayoutMirroring.enabled: win.rtl
+            LayoutMirroring.childrenInherit: true
+            spacing: 16
+            Txt {
+                text: qsTr("Export")
+                font.pixelSize: 22
+                font.bold: true
+            }
+            Row {
+                spacing: 6
+                Repeater {
+                    model: ["png", "pdf", "html", "sources"]
+                    Tool {
+                        required property string modelData
+                        label: modelData === "sources" ? qsTr("Source images") : modelData.toUpperCase()
+                        active: exportsBox.format === modelData
+                        onClicked: exportsBox.format = modelData
+                    }
+                }
+            }
+            Txt {
+                visible: exportsBox.format === "sources"
+                text: qsTr("Copy originals to a folder. Pasted and older images use PNG.")
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            Row {
+                spacing: 6
+                visible: exportsBox.format !== "sources"
+                Tool {
+                    label: qsTr("Manual layout")
+                    active: !exportsBox.look
+                    onClicked: exportsBox.look = false
+                }
+                Tool {
+                    label: qsTr("Lookbook")
+                    active: exportsBox.look
+                    onClicked: exportsBox.look = true
+                }
+            }
+            CheckBox {
+                visible: exportsBox.format !== "sources"
+                text: qsTr("Include captions")
+                checked: exportsBox.captions
+                onToggled: exportsBox.captions = checked
+            }
+            RowLayout {
+                Item {
+                    Layout.fillWidth: true
+                }
+                Tool {
+                    label: qsTr("Cancel")
+                    onClicked: exportsBox.close()
+                }
+                Tool {
+                    label: exportsBox.format === "sources" ? qsTr("Choose folder") : qsTr("Export")
+                    primary: true
+                    enabled: exportsBox.format !== "sources" || backend.count > 0
+                    onClicked: {
+                        exportsBox.close();
+                        backend.publish(exportsBox.format, exportsBox.look, exportsBox.captions);
+                    }
+                }
+            }
+        }
+    }
+    Connections {
+        target: backend
+        function onEditor(kind, value, color, size, family, bold) {
+            editBox.kind = kind;
+            editBox.ink = color;
+            content.text = value;
+            sizeField.text = String(Number(size.toPrecision(4)));
+            fontChoice.currentIndex = Math.max(0, fontChoice.find(family));
+            strong.checked = bold;
+            editBox.open();
+        }
+    }
+    Sheet {
+        id: editBox
+        objectName: "editor"
+        width: 480
+        property int kind: 0
+        property int ink: 0
+        onOpened: if (kind !== 0)
+            content.forceActiveFocus()
+        contentItem: ColumnLayout {
+            spacing: 12
+            LayoutMirroring.enabled: win.rtl
+            LayoutMirroring.childrenInherit: true
+            Txt {
+                text: editBox.kind === 2 ? qsTr("Caption") : editBox.kind === 1 ? qsTr("Text box") : qsTr("Edit stroke")
+                font.bold: true
+                font.pixelSize: 21
+            }
+            ScrollView {
+                visible: editBox.kind !== 0
+                Layout.fillWidth: true
+                Layout.preferredHeight: 100
+                clip: true
+                TextArea {
+                    id: content
+                    objectName: "content"
+                    wrapMode: TextEdit.Wrap
+                    Material.roundedScale: theme.radius
+                    font.family: editBox.kind === 1 ? fontChoice.currentText : win.font.family
+                    font.bold: editBox.kind === 1 && strong.checked
+                }
+            }
+            RowLayout {
+                visible: editBox.kind === 1
+                ComboBox {
+                    id: fontChoice
+                    Layout.fillWidth: true
+                    objectName: "fonts"
+                    model: ["Sans Serif", ...Qt.fontFamilies()]
+                    Material.roundedScale: theme.radius
+                }
+                CheckBox {
+                    id: strong
+                    text: qsTr("Bold")
+                }
+            }
+            RowLayout {
+                visible: editBox.kind !== 2
+                Txt {
+                    text: editBox.kind === 1 ? qsTr("Text size") : qsTr("Stroke width")
+                }
+                TextField {
+                    id: sizeField
+                    Layout.preferredWidth: 110
+                    Material.roundedScale: theme.radius
+                    validator: DoubleValidator {
+                        bottom: 0.000001
+                        top: 1000000000
+                        locale: "C"
+                    }
+                }
+                Tool {
+                    label: "−"
+                    onClicked: sizeField.text = String(Math.max(.1, Number(sizeField.text) - 1))
+                }
+                Tool {
+                    label: "+"
+                    onClicked: sizeField.text = String(Number(sizeField.text) + 1)
+                }
+            }
+            Row {
+                spacing: 8
+                visible: editBox.kind !== 2
+                Repeater {
+                    model: 8
+                    Tool {
+                        id: choice
+                        required property int index
+                        active: editBox.ink === index
+                        onClicked: editBox.ink = index
+                        Rectangle {
+                            width: 22
+                            height: 22
+                            radius: 11
+                            anchors.centerIn: parent
+                            color: win.inks[choice.index]
+                            border.color: choice.active ? theme.foreground : "transparent"
+                            border.width: 2
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Item {
+                    Layout.fillWidth: true
+                }
+                Tool {
+                    label: qsTr("Cancel")
+                    onClicked: editBox.close()
+                }
+                Tool {
+                    label: qsTr("Apply")
+                    objectName: "apply"
+                    primary: true
+                    enabled: editBox.kind === 2 || (sizeField.acceptableInput && Number(sizeField.text) > 0 && (editBox.kind !== 1 || content.text.trim().length > 0))
+                    onClicked: {
+                        backend.apply(editBox.kind === 0 ? "" : content.text, editBox.ink, Number(sizeField.text), fontChoice.currentText, strong.checked);
+                        editBox.close();
+                    }
                 }
             }
         }

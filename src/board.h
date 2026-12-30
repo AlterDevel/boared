@@ -1,5 +1,12 @@
 #pragma once
 #include <QImage>
+#include <QMap>
+#include <QSet>
+#include <QVariantList>
+struct Source {
+  QString name;
+  QByteArray bytes;
+};
 #include <QPolygonF>
 #include <QStringList>
 
@@ -7,29 +14,44 @@ struct Card {
   int id;
   QRectF box;
   QImage image;
+  QString caption = {};
+  Source source = {};
   bool operator==(const Card &c) const {
-    return id == c.id && box == c.box && image.cacheKey() == c.image.cacheKey();
+    return caption == c.caption && id == c.id && box == c.box &&
+           image.cacheKey() == c.image.cacheKey();
   }
 };
 struct Stroke {
   int ink, anchor;
   double width;
   QPolygonF points;
+  QString text = {}, font = {};
+  bool bold = false;
+  QRectF bounds() const;
+  void paint(QPainter *, QColor) const;
+  bool touches(QPointF, double) const;
   bool operator==(const Stroke &s) const {
-    return ink == s.ink && anchor == s.anchor && width == s.width &&
-           points == s.points;
+    return text == s.text && font == s.font && bold == s.bold && ink == s.ink &&
+           anchor == s.anchor && width == s.width && points == s.points;
   }
 };
 struct Board {
   QList<Card> cards;
   QList<Stroke> lines;
-  int mask = 15;
+  int mask = 255;
+  QMap<int, QRectF> manual;
+  QPointF oldCenter;
+  double oldZoom = 1;
+  void restore();
+  QString output(QString, QString, bool, QVariantList, QColor, QColor) const;
+  void render(QPainter *, const QVariantList &, QColor, QColor, bool, QRectF,
+              QSet<int> selection = {}, int mark = -1) const;
   bool show = true;
   QPointF center;
   double zoom = 1;
   bool operator==(const Board &b) const {
-    return cards == b.cards && lines == b.lines && mask == b.mask &&
-           show == b.show;
+    return manual == b.manual && cards == b.cards && lines == b.lines &&
+           mask == b.mask && show == b.show;
   }
   QRectF bounds() const;
   void place(const QList<QImage> &, QPointF);
@@ -37,5 +59,6 @@ struct Board {
   void arrange();
   QString save(const QString &) const;
   static QString load(const QString &, Board &);
-  static QString images(const QStringList &, QList<QImage> &);
+  static QString images(const QStringList &, QList<QImage> &,
+                        QList<Source> *sources = nullptr);
 };

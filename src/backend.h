@@ -5,6 +5,10 @@
 class FilePicker;
 class Backend : public QQuickPaintedItem {
   Q_OBJECT
+  Q_PROPERTY(bool lookbook READ lookbook NOTIFY changed)
+  Q_PROPERTY(bool single READ single NOTIFY changed)
+  Q_PROPERTY(int mark MEMBER mark NOTIFY changed)
+  Q_PROPERTY(QColor paper MEMBER paper NOTIFY paletteChanged)
   Q_PROPERTY(int count READ count NOTIFY changed)
   Q_PROPERTY(bool empty READ empty NOTIFY changed)
   Q_PROPERTY(bool dirty READ dirty NOTIFY changed)
@@ -27,7 +31,14 @@ public:
   bool empty() const { return !count() && doc.lines.empty(); }
   bool dirty() const { return !(doc == saved); }
   QString name() const;
-  bool selected() const { return !selection.empty(); }
+  bool selected() const { return mark >= 0 || !selection.empty(); }
+  bool single() const { return selection.size() == 1; }
+  bool lookbook() const { return !doc.manual.isEmpty(); }
+  Q_INVOKABLE void edit(bool caption = false);
+  Q_INVOKABLE void apply(QString text, int color, double size, QString family,
+                         bool bold);
+  Q_INVOKABLE void publish(QString type, bool layout, bool captions);
+  int findMark(QPointF p) const;
   bool canUndo() const { return !past.empty(); }
   bool canRedo() const { return !future.empty(); }
   int mask() const { return doc.mask; }
@@ -40,9 +51,11 @@ public:
   Q_INVOKABLE void toggle(int);
   Q_INVOKABLE void drop(QList<QUrl>, QPointF);
   void load(QString);
-  void insert(const QList<QImage> &, QPointF);
+  void insert(const QList<QImage> &, QPointF, QList<Source> sources = {});
   void paint(QPainter *) override;
 signals:
+  void editor(int kind, QString value, int color, double size, QString family,
+              bool bold);
   void changed();
   void paletteChanged();
   void message(QString text);
@@ -63,13 +76,17 @@ private:
   QList<Board> past, future;
   QSet<int> selection;
   FilePicker *picker;
-  QString path;
+  QString path, format;
+  QColor paper;
+  int mark = -1, editing = -1;
+  bool layout = false, captions = false;
+  QPointF textAt;
   bool adding = false, busy = false, space = false, hover = false;
   int mode = 0, ink = 0;
   QColor accent, foreground;
   QVariantList colors;
   QPointF pointer, start, origin, target;
-  enum Drag { None, Pan, Move, Scale, Box, Draw, Erase } drag = None;
+  enum Drag { None, Pan, Move, Scale, Box, MoveMark, Draw, Erase } drag = None;
   QPointF world(QPointF p) const {
     return doc.center + (p - boundingRect().center()) / doc.zoom;
   }

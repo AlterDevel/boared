@@ -1,6 +1,7 @@
 #include "board.h"
 #include <QBuffer>
 #include <QFile>
+#include <QFileInfo>
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -14,7 +15,7 @@ QRectF Board::bounds() const {
   for (auto &c : cards)
     b |= c.box;
   for (auto &s : lines)
-    b |= s.points.boundingRect().adjusted(-s.width, -s.width, s.width, s.width);
+    b |= s.bounds();
   return b;
 }
 void Board::place(const QList<QImage> &images, QPointF at) {
@@ -42,67 +43,120 @@ void Board::transform(Card &c, QRectF r) {
     }
   c.box = r;
 }
-// Justify each row without cropping. A tall lead image spans both rows in each
-// spread.
-void Board::arrange() {
-  const double gap = 14;
-  double y = 0;
-  for (int start = 0; start < cards.size();) {
-    int n = qMin(7, int(cards.size()) - start);
-    if (cards.size() - start == 8)
-      n = 5;
-    auto aspect = [&](int i) {
-      return double(cards[i].image.width()) / cards[i].image.height();
-    };
-    auto row = [&](int from, int end, double x, double top, double w,
-                   bool draw) {
-      double sum = 0;
-      for (int i = from; i < end; i++)
-        sum += aspect(i);
-      double h = (w - gap * (end - from - 1)) / sum;
-      if (draw)
-        for (int i = from; i < end; i++) {
-          transform(cards[i], {x, top, h * aspect(i), h});
-          x += h * aspect(i) + gap;
-        }
-      return h;
-    };
-    int end = start + n;
-    if (n < 3) {
-      y += row(start, end, 0, y, 1200, true) + gap;
-    } else {
-      int lead = start;
-      for (int i = start + 1; i < end; i++)
-        if (aspect(i) < aspect(lead))
-          lead = i;
-      cards.swapItemsAt(start, lead);
-      int mid = start + 1 + n / 2;
-      double lo = 0, hi = 1200 - gap * (n + 1);
-      for (int j = 0; j < 40; j++) {
-        double w = (lo + hi) / 2, rest = 1200 - w - gap;
-        if (w / aspect(start) < row(start + 1, mid, 0, 0, rest, false) + gap +
-                                    row(mid, end, 0, 0, rest, false))
-          lo = w;
-        else
-          hi = w;
-      }
-      double x = start % 2 ? 0 : lo + gap;
-      transform(cards[start],
-                {start % 2 ? 1200 - lo : 0, y, lo, lo / aspect(start)});
-      y += row(start + 1, mid, x, y, 1200 - lo - gap, true) + gap;
-      y += row(mid, end, x, y, 1200 - lo - gap, true) + gap;
-    }
-    start = end;
-  }
+void Board::restore() {
+  if (manual.isEmpty())
+    return;
+  for (auto &c : cards)
+    if (manual.contains(c.id))
+      transform(c, manual.value(c.id));
+  manual.clear();
+  center = oldCenter;
+  zoom = oldZoom;
 }
-QString Board::images(const QStringList &paths, QList<QImage> &out) {
+void Board::arrange() {
+  if (!manual.isEmpty() || cards.isEmpty())
+    return;
+  oldCenter = center;
+  oldZoom = zoom;
+  QRectF extent;
+  QList<Card *> order;
+  for (auto &c : cards) {
+    manual[c.id] = c.box;
+    order << &c;
+    extent |= c.box;
+  }
+  // Keep a full-height edge image beside its neighbors instead of folding it
+  // into one of the smaller rows.
+  Card *lead = nullptr;
+  bool left = false;
+  if (order.size() >= 3) {
+    for (auto c : order) {
+      if (c->box.height() < .85 * extent.height())
+        continue;
+      QRectF rest;
+      double tallest = 0;
+      for (auto other : order)
+        if (c != other) {
+          rest |= other->box;
+          tallest = qMax(tallest, other->box.height());
+        }
+      if (tallest > .8 * c->box.height())
+        continue;
+      left = c->box.right() <= rest.left();
+      if (left || c->box.left() >= rest.right()) {
+        lead = c;
+        break;
+      }
+    }
+    if (lead)
+      order.removeOne(lead);
+  }
+  // Cluster by vertical overlap, then justify each row in the user's reading
+  // order.
+  std::stable_sort(order.begin(), order.end(), [](auto a, auto b) {
+    return a->box.center().y() < b->box.center().y();
+  });
+  QList<QList<Card *>> rows;
+  for (auto c : order) {
+    if (rows.empty() ||
+        c->box.center().y() - rows.last().first()->box.center().y() >
+            .48 * (c->box.height() + rows.last().first()->box.height()) * .5)
+      rows.append(QList<Card *>{});
+    rows.last() << c;
+  }
+  double w = 0;
+  for (auto &row : rows) {
+    std::stable_sort(row.begin(), row.end(), [](auto a, auto b) {
+      return a->box.center().x() < b->box.center().x();
+    });
+    double sum = 0;
+    for (auto c : row)
+      sum += c->box.width() + 14;
+    w = qMax(w, sum - 14);
+  }
+  double y = 0;
+  QMap<int, QRectF> boxes;
+  for (auto &row : rows) {
+    double ratio = 0, x = 0;
+    for (auto c : row)
+      ratio += c->box.width() / c->box.height();
+    double h = (w - 14 * (row.size() - 1)) / ratio;
+    for (auto c : row) {
+      double cw = h * c->box.width() / c->box.height();
+      boxes[c->id] = {x, y, cw, h};
+      x += cw + 14;
+    }
+    y += h + 14;
+  }
+  if (lead) {
+    double h = y - 14, cw = h * lead->box.width() / lead->box.height();
+    if (left)
+      for (auto &box : boxes)
+        box.translate(cw + 14, 0);
+    boxes[lead->id] = {left ? 0 : w + 14, 0, cw, h};
+    w += cw + 14;
+  }
+  auto offset = extent.center() - QPointF(w / 2, (y - 14) / 2);
+  for (auto &c : cards)
+    transform(c, boxes[c.id].translated(offset));
+}
+QString Board::images(const QStringList &paths, QList<QImage> &out,
+                      QList<Source> *sources) {
   for (const auto &path : paths) {
-    QImageReader reader(path);
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+      return f.errorString();
+    auto bytes = f.readAll();
+    QBuffer input(&bytes);
+    input.open(QIODevice::ReadOnly);
+    QImageReader reader(&input);
     reader.setAutoTransform(true);
     auto image = reader.read();
     if (image.isNull())
       return path + " — " + reader.errorString();
     out.append(image);
+    if (sources)
+      sources->append({QFileInfo(path).fileName(), bytes});
   }
   return {};
 }
@@ -114,8 +168,14 @@ QString Board::save(const QString &path) const {
     buf.open(QIODevice::WriteOnly);
     if (!c.image.save(&buf, "PNG"))
       return QObject::tr("Image encoding failed");
-    photos.append(QJsonArray{c.id, c.box.x(), c.box.y(), c.box.width(),
-                             QString::fromLatin1(bytes.toBase64())});
+    photos.append(QJsonArray{
+        c.id, c.box.x(), c.box.y(), c.box.width(),
+        QString::fromLatin1(bytes.toBase64()), c.caption, c.source.name,
+        QString::fromLatin1(c.source.bytes.toBase64()),
+        manual.contains(c.id)
+            ? QJsonArray{manual[c.id].x(), manual[c.id].y(),
+                         manual[c.id].width(), manual[c.id].height()}
+            : QJsonArray{}});
   }
   for (const auto &s : lines) {
     QJsonArray a{s.ink, s.anchor, s.width};
@@ -123,6 +183,7 @@ QString Board::save(const QString &path) const {
       a.append(p.x());
       a.append(p.y());
     }
+    a.append(QJsonArray{s.text, s.font, s.bold});
     marks.append(a);
   }
   QSaveFile f(path);
@@ -131,12 +192,14 @@ QString Board::save(const QString &path) const {
     return f.errorString();
   auto data =
       QJsonDocument(
-          QJsonObject{{"boared", 1},
-                      {"images", photos},
-                      {"strokes", marks},
-                      {"visible", show},
-                      {"mask", mask},
-                      {"view", QJsonArray{center.x(), center.y(), zoom}}})
+          QJsonObject{
+              {"boared", 2},
+              {"manualView", QJsonArray{oldCenter.x(), oldCenter.y(), oldZoom}},
+              {"images", photos},
+              {"strokes", marks},
+              {"visible", show},
+              {"mask", mask},
+              {"view", QJsonArray{center.x(), center.y(), zoom}}})
           .toJson(QJsonDocument::Compact);
   if (f.write(data) != data.size() || !f.commit())
     return f.errorString();
@@ -157,9 +220,18 @@ QString Board::load(const QString &path, Board &result) {
   b.zoom = v.at(2).toDouble();
   b.mask = obj["mask"].toInt(-1);
   b.show = obj["visible"].toBool();
-  if (obj["boared"].toInt() != 1 || !obj["images"].isArray() ||
+  auto mv = obj["manualView"].toArray();
+  if (valid(mv.at(0)) && valid(mv.at(1)) && mv.at(2).toDouble() >= .00001 &&
+      mv.at(2).toDouble() <= 128) {
+    b.oldCenter = {mv.at(0).toDouble(), mv.at(1).toDouble()};
+    b.oldZoom = mv.at(2).toDouble();
+  }
+  int version = obj["boared"].toInt();
+  if (version == 1)
+    b.mask |= 240;
+  if ((version != 1 && version != 2) || !obj["images"].isArray() ||
       !obj["strokes"].isArray() || !obj["visible"].isBool() || b.mask < 0 ||
-      b.mask > 15 || !valid(v.at(0)) || !valid(v.at(1)) || b.zoom < .00001 ||
+      b.mask > 255 || !valid(v.at(0)) || !valid(v.at(1)) || b.zoom < .00001 ||
       b.zoom > 128)
     return invalid;
   QSet<int> ids{0};
@@ -178,12 +250,30 @@ QString Board::load(const QString &path, Board &result) {
     b.cards.append({id,
                     {a.at(1).toDouble(), a.at(2).toDouble(), w,
                      w * im.height() / im.width()},
-                    im});
+                    im,
+                    a.at(5).toString(),
+                    {a.at(6).toString(),
+                     QByteArray::fromBase64(a.at(7).toString().toLatin1())}});
+    auto r = a.at(8).toArray();
+    if (!r.empty()) {
+      if (!valid(r.at(0)) || !valid(r.at(1)) || !valid(r.at(2)) ||
+          !valid(r.at(3)) || r.at(2).toDouble() <= 0 || r.at(3).toDouble() <= 0)
+        return invalid;
+      b.manual[id] = {r.at(0).toDouble(), r.at(1).toDouble(),
+                      r.at(2).toDouble(), r.at(3).toDouble()};
+    }
   }
   for (auto value : obj["strokes"].toArray()) {
     auto a = value.toArray();
     Stroke s{a.at(0).toInt(-1), a.at(1).toInt(-1), a.at(2).toDouble(), {}};
-    if (s.ink < 0 || s.ink >= 4 || !ids.contains(s.anchor) || !valid(a.at(2)) ||
+    if (!a.empty() && a.last().isArray()) {
+      auto style = a.last().toArray();
+      a.removeLast();
+      s.text = style.at(0).toString();
+      s.font = style.at(1).toString();
+      s.bold = style.at(2).toBool();
+    }
+    if (s.ink < 0 || s.ink >= 8 || !ids.contains(s.anchor) || !valid(a.at(2)) ||
         s.width <= 0 || a.size() < 5 || a.size() % 2 == 0)
       return invalid;
     for (int i = 3; i < a.size(); i += 2) {

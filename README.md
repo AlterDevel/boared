@@ -2,13 +2,21 @@
 
 # Boared
 
-Boared is a local moodboard for Omarchy. Drop image files on the canvas, paste a copied image, or use **Add images**. Click **Lookbook** to arrange the whole board in spreads with an uncropped lead image and aligned rows. Undo restores the previous arrangement. Try [Forms](share/Forms.boared) for a six-image example.
+Boared is a local moodboard for Omarchy. Drop image files on the canvas, paste a copied image, or use **Add images**. Toggle **Lookbook** to align images in rows using their vertical positions and left-to-right order. A tall image spanning the side of a spread stays beside its neighbors. Turn it off to restore the previous positions, sizes, zoom and center. Saving in Lookbook keeps the manual layout too. Changes to image positions made while in Lookbook are temporary. Captions, annotation edits, additions and deletions persist. Try [Forms](share/Forms.boared) for a six-image example.
 
 Drag an image to move it. Shift-click to extend a selection or drag a rectangle from empty space. Drag a selected image's lower-right handle to resize it proportionally. Double-click to focus. Pan with two fingers, the middle or right mouse button, or Space and a drag. Pinch or turn the wheel to zoom around the pointer.
 
 Choose a numbered ink and draw with a mouse or pen. A stroke that begins on an image follows it when moved or resized and is deleted with the image. Other strokes stay on the canvas. Click an eye to toggle one ink or **Annotations** to toggle all. Drawing turns the chosen ink back on. The eraser removes whole visible strokes. Inks follow the current Omarchy palette, so their appearance changes with the theme.
 
-Save with Ctrl+S. Each local `.boared` file embeds the decoded images as PNGs and stores their positions, sizes, stacking order, strokes, layer visibility and current view. Save again to remember a new viewpoint. Pan and zoom alone do not trigger a close warning. Files can be large with high-resolution images. Original image files stay untouched.
+Save with Ctrl+S. Each local `.boared` file embeds the decoded images as PNGs and retains the original bytes of new file imports. It stores their positions, sizes, stacking order, strokes, layer visibility and current view. Save again to remember a new viewpoint. Pan and zoom alone do not trigger a close warning. Files can be large with high-resolution images. Original image files stay untouched.
+
+## Annotations and exports
+
+Press T and click the canvas to add a multiline text box. Use V to select and move a stroke or text box. Press Return or click Edit to change color and stroke width or text, font, size and bold weight. Select one image and press C to edit its caption. Apply a blank caption to remove it.
+
+Ctrl+E opens Export. Choose the manual layout or Lookbook independently of the current view, and choose whether captions appear along the lower edge of each image. Visible annotation layers are included. PNG and standalone HTML use a 4096-pixel long edge. HTML embeds the rendered PNG. PDF fits the full composition on one A4 page with automatic orientation.
+
+Choose Source images to copy individual files into a folder without annotations. Existing filenames are preserved by adding a numeric prefix to new copies. Pasted images, unsupported filename extensions and boards saved before version 0.2 use full-resolution PNG copies. Older boards open directly. Saving writes the new format, so use Save As to keep a copy for older installations.
 
 ## Controls
 
@@ -21,8 +29,10 @@ Save with Ctrl+S. Each local `.boared` file embeds the decoded images as PNGs an
 | V / H / Space-drag | Select / pan / temporarily pan |
 | Ctrl+A / Delete | Select all images / delete selected images |
 | D / E | Draw / erase a stroke |
-| 1–4 / A | Select ink and draw / toggle annotations |
-| L or Ctrl+P | Arrange all images |
+| T / Return | Place text / edit selected annotation |
+| C / Ctrl+E | Edit image caption / export |
+| 1–8 / A | Select ink and draw / toggle annotations |
+| L or Ctrl+P | Toggle Lookbook |
 | F / Ctrl+F | Focus selection / fit board |
 | + or = / − / 0 | Zoom in / out / reset to 100% |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
@@ -47,6 +57,8 @@ Search for Boared with Super+Space. The UI follows the desktop language with Eng
 boared open share/Forms.boared
 boared create prints.boared first.png second.jpg --json
 boared check prints.boared --json
+boared export prints.boared spread.pdf --lookbook --captions --json
+boared export prints.boared originals --sources --json
 boared skill install --json
 ```
 

@@ -13,6 +13,7 @@ public:
   virtual ~FilePicker() = default;
 
   virtual void open(bool images) = 0;
+  virtual void folder()=0;
   virtual void save(const QUrl &) = 0;
 signals:
   void openSelected(const QList<QUrl> &urls);

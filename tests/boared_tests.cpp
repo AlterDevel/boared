@@ -201,6 +201,7 @@ private slots:
         struct Picker:FilePicker{
             QUrl target;
             void open(bool) override {emit openSelected({target});}
+            void folder() override {emit exportSelected(target);}
             void save(const QUrl&) override {emit exportSelected(target);}
         } picker;
         QTemporaryDir dir;
@@ -219,10 +220,35 @@ private slots:
         b.action("new");QCOMPARE(b.count(),0);
         b.action("open");
         QTRY_COMPARE(b.count(),1);
-        QCOMPARE(b.mask(),11);
+        QCOMPARE(b.mask(),251);
         QCOMPARE(b.zoom(),1.25);
         b.action("all");b.action("delete");QVERIFY(b.empty());
         b.action("undo");QVERIFY(!b.dirty());
+    }
+    void layoutToggleAndExport(){
+        Board b,loaded;
+        QTemporaryDir tmp;
+        QImage image(120,80,QImage::Format_RGB32);image.fill(Qt::blue);
+        b.place({image,image,image},{0,0});
+        b.cards[0].box.translate(500,20);
+        b.cards[0].caption="The caption";
+        b.lines.append({6,1,25,{b.cards[0].box.center()},"A label","Sans Serif",true});
+        auto original=b;
+        b.arrange();
+        QVERIFY(b.cards[0].box.left()>b.cards[1].box.left());
+        QCOMPARE(b.save(tmp.filePath("file.boared")),QString());
+        QCOMPARE(Board::load(tmp.filePath("file.boared"),loaded),QString());
+        loaded.restore();
+        QCOMPARE(loaded.cards[0].box,original.cards[0].box);
+        QCOMPARE(loaded.lines.first().text,QString("A label"));
+        QCOMPARE(loaded.lines.first().points.first(),original.cards[0].box.center());
+        QCOMPARE(loaded.cards[0].caption,QString("The caption"));
+        for(QString type:QStringList{"png","html","pdf","sources"}){
+            auto dest=tmp.filePath("output."+type);
+            QCOMPARE(loaded.output(dest,type,true,{},Qt::black,Qt::white),QString());
+            if(type=="sources")QCOMPARE(QDir(dest).entryList(QDir::Files).size(),3);
+            else QVERIFY(QFileInfo(dest).size()>100);
+        }
     }
     void portableBoard(){
         QTemporaryDir dir;
@@ -472,7 +498,7 @@ private slots:
         QTest::keyClick(window,Qt::Key_A);
         QVERIFY(!backend.shown());
         backend.toggle(0);
-        QCOMPARE(backend.mask(),14);
+        QCOMPARE(backend.mask(),254);
         backend.toggle(0);
         backend.toggle(-1);
         QTest::keyClick(window,Qt::Key_V);
@@ -481,7 +507,7 @@ private slots:
             QTest::mouseMove(window,p+delta);
             QTest::mouseRelease(window,Qt::LeftButton,{},p+delta);
         };
-        drag(center,{50,20});
+        drag(center+QPoint(0,40),{50,20});
         QCOMPARE(backend.board().cards.first().box.center(),QPointF(50,20));
         QCOMPARE(backend.board().lines.first().points.first(),QPointF(50,20));
         drag(center+QPoint(200,170),{30,30});
@@ -514,6 +540,25 @@ private slots:
         QWheelEvent scroll(center,center,{25,0},{},Qt::NoButton,{},Qt::ScrollUpdate,false,Qt::MouseEventNotSynthesized,&pad);
         QCoreApplication::sendEvent(window,&scroll);
         QCOMPARE(backend.board().center,QPointF(-80,-60));
+        QWheelEvent wheel(center,center,{0,20},{0,120},Qt::NoButton,{},Qt::NoScrollPhase,false);
+        QCoreApplication::sendEvent(window,&wheel);
+        QVERIFY(backend.zoom()>1.25);
+        QTest::keyClick(window,Qt::Key_T);
+        QTest::mouseClick(window,Qt::LeftButton,{},center);
+        auto editor=window->findChild<QObject*>("editor");
+        QTRY_VERIFY(editor->property("opened").toBool());
+        auto fonts=window->findChild<QObject*>("fonts");
+        QVERIFY(fonts->property("count").toInt()>1);
+        if(qEnvironmentVariableIsSet("BOARED_EDITOR_SHOT"))window->grabWindow().save(qEnvironmentVariable("BOARED_EDITOR_SHOT"));
+        auto content=window->findChild<QObject*>("content");
+        QVERIFY(content);
+        QTest::keyClick(window,Qt::Key_D);
+        QCOMPARE(content->property("text").toString(),QString("d"));
+        auto apply=window->findChild<QQuickItem*>("apply");
+        QVERIFY(apply);
+        QTest::mouseClick(window,Qt::LeftButton,{},apply->mapToScene(apply->boundingRect().center()).toPoint());
+        QTRY_VERIFY(!editor->property("visible").toBool());
+        QCOMPARE(backend.board().lines.last().text,QString("d"));
         QTest::keyClick(window,Qt::Key_Q);
         auto *confirm=window->findChild<QObject *>("confirm");
         QTRY_VERIFY(confirm->property("opened").toBool());

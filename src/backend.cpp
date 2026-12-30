@@ -28,8 +28,31 @@ Backend::Backend(FilePicker *p) : picker(p ? p : new PortalFilePicker(this)) {
   connect(picker, &FilePicker::exportSelected, this, [this](QUrl url) {
     if (!url.isLocalFile())
       emit message(tr("Choose a local file"));
-    else
+    else if (format.isEmpty())
       save(url.toLocalFile());
+    else {
+      auto type = format;
+      format.clear();
+      auto file = url.toLocalFile();
+      if (type != "sources" &&
+          !file.endsWith("." + type, Qt::CaseInsensitive)) {
+        file += "." + type;
+        if (QFileInfo::exists(file)) {
+          emit message(tr("Choose a new filename"));
+          return;
+        }
+      }
+      job(
+          [copy = doc, type, file, layout = layout, captions = captions,
+           colors = colors, fg = foreground, bg = paper]() mutable {
+            if (layout)
+              copy.arrange();
+            else
+              copy.restore();
+            return copy.output(file, type, captions, colors, fg, bg);
+          },
+          [this] { emit message(tr("Export complete")); });
+    }
   });
 }
 QString Backend::name() const { return QFileInfo(path).completeBaseName(); }
@@ -84,6 +107,7 @@ void Backend::load(QString file) {
         doc = saved = *b;
         path = file;
         selection.clear();
+        mark = -1;
         past.clear();
         future.clear();
         tool(0);
@@ -91,8 +115,10 @@ void Backend::load(QString file) {
 }
 void Backend::read(QStringList files, QPointF pos) {
   auto images = std::make_shared<QList<QImage>>();
-  job([images, files] { return Board::images(files, *images); },
-      [this, images, pos] { insert(*images, pos); });
+  auto sources = std::make_shared<QList<Source>>();
+  job([images, files,
+       sources] { return Board::images(files, *images, sources.get()); },
+      [this, images, pos, sources] { insert(*images, pos, *sources); });
 }
 void Backend::drop(QList<QUrl> urls, QPointF pos) {
   if (busy || drag != None)
@@ -108,10 +134,14 @@ void Backend::drop(QList<QUrl> urls, QPointF pos) {
   if (!files.empty())
     read(files, pos);
 }
-void Backend::insert(const QList<QImage> &images, QPointF pos) {
+void Backend::insert(const QList<QImage> &images, QPointF pos,
+                     QList<Source> sources) {
   Board old = doc;
   doc.place(images, world(pos));
+  for (int i = 0; i < sources.size(); i++)
+    doc.cards[old.cards.size() + i].source = sources[i];
   selection.clear();
+  mark = -1;
   for (int i = old.cards.size(); i < count(); i++)
     selection.insert(doc.cards[i].id);
   tool(0);
@@ -149,6 +179,7 @@ void Backend::tool(int m, int color) {
   if (busy || drag != None)
     return;
   mode = m;
+  mark = -1;
   if (color >= 0)
     ink = color;
   setCursor(mode == 1   ? Qt::CrossCursor
@@ -165,6 +196,7 @@ void Backend::toggle(int i) {
     doc.show = !doc.show;
   else
     doc.mask ^= 1 << i;
+  mark = -1;
   commit(old);
 }
 void Backend::action(QString a) {
@@ -176,17 +208,20 @@ void Backend::action(QString a) {
     doc = saved = Board{};
     path.clear();
     selection.clear();
+    mark = -1;
     past.clear();
     future.clear();
     tool(0);
     return;
   }
   if (a == "add" || a == "open") {
+    format.clear();
     adding = a == "add";
     target = pos;
     picker->open(adding);
     return;
   }
+  format.clear();
   if (a == "save" || a == "as") {
     if (path.isEmpty() || a == "as")
       picker->save(QUrl::fromLocalFile(
@@ -214,6 +249,7 @@ void Backend::action(QString a) {
       to << doc;
       doc = from.takeLast();
       selection.clear();
+      mark = -1;
       emit changed();
     }
     return;
@@ -231,20 +267,32 @@ void Backend::action(QString a) {
                          : 1 / doc.zoom,
             boundingRect().center());
   else if (a == "arrange" && count()) {
-    doc.arrange();
-    fit(doc.bounds());
+    if (lookbook())
+      doc.restore();
+    else {
+      doc.arrange();
+      fit(doc.bounds());
+    }
     selection.clear();
+    mark = -1;
   } else if (a == "all") {
+    mark = -1;
     for (auto &c : doc.cards)
       selection.insert(c.id);
   } else if (a == "clear") {
     selection.clear();
+    mark = -1;
     tool(0);
   } else if (a == "delete") {
+    if (mark >= 0)
+      doc.lines.removeAt(mark);
+    for (int id : selection)
+      doc.manual.remove(id);
     doc.cards.removeIf([&](const Card &c) { return selection.contains(c.id); });
     doc.lines.removeIf(
         [&](const Stroke &s) { return selection.contains(s.anchor); });
     selection.clear();
+    mark = -1;
   }
   commit(old);
 }
@@ -267,9 +315,25 @@ void Backend::press(QPointF p, Qt::MouseButton button,
     return;
   }
   if (mode == 3 || eraser) {
+    mark = -1;
     drag = Erase;
     move(p);
     return;
+  }
+  if (mode == 4) {
+    textAt = origin;
+    editing = -2;
+    emit editor(1, "", ink, 24 / doc.zoom, "Sans Serif", false);
+    return;
+  }
+  if (mode == 0) {
+    mark = findMark(origin);
+    if (mark >= 0) {
+      selection.clear();
+      drag = MoveMark;
+      emit changed();
+      return;
+    }
   }
   if (mode == 1) {
     doc.show = true;
@@ -297,6 +361,7 @@ void Backend::press(QPointF p, Qt::MouseButton button,
         drag = Move;
     } else {
       selection.clear();
+      mark = -1;
       drag = Box;
     }
   }
@@ -324,8 +389,12 @@ void Backend::move(QPointF p) {
       doc.transform(c, r);
     }
   }
+  if (drag == MoveMark)
+    doc.lines[mark].points =
+        before.lines[mark].points.translated(point - origin);
   if (drag == Box) {
     selection.clear();
+    mark = -1;
     for (auto &c : doc.cards)
       if (QRectF(origin, point).normalized().intersects(c.box))
         selection.insert(c.id);
@@ -339,19 +408,7 @@ void Backend::move(QPointF p) {
     doc.lines.removeIf([&](const Stroke &s) {
       if (!(doc.mask & (1 << s.ink)))
         return false;
-      auto a = s.points.first();
-      for (auto b : s.points) {
-        auto v = b - a;
-        double t = a == b ? 0
-                          : qBound(0.,
-                                   QPointF::dotProduct(point - a, v) /
-                                       QPointF::dotProduct(v, v),
-                                   1.);
-        if (QLineF(point, a + t * v).length() < 10 / doc.zoom + s.width / 2)
-          return true;
-        a = b;
-      }
-      return false;
+      return s.touches(point, 10 / doc.zoom);
     });
   }
   update();
@@ -374,8 +431,15 @@ void Backend::mouseReleaseEvent(QMouseEvent *e) {
 void Backend::mouseUngrabEvent() { finish(); }
 void Backend::mouseDoubleClickEvent(QMouseEvent *e) {
   if (!busy && !mode && e->button() == Qt::LeftButton) {
+    mark = findMark(world(e->position()));
+    if (mark >= 0) {
+      selection.clear();
+      edit();
+      return;
+    }
     int id = hit(world(e->position()));
     selection.clear();
+    mark = -1;
     if (id)
       selection.insert(id);
     action("focus");
@@ -390,15 +454,18 @@ void Backend::hoverLeaveEvent(QHoverEvent *) { hover = false; }
 void Backend::wheelEvent(QWheelEvent *e) {
   if (busy || drag != None)
     return;
-  if ((!e->pixelDelta().isNull() ||
-       e->pointingDevice()->type() == QInputDevice::DeviceType::TouchPad) &&
+  if ((e->pointingDevice()->type() == QInputDevice::DeviceType::TouchPad ||
+       (e->phase() != Qt::NoScrollPhase && !e->pixelDelta().isNull() &&
+        e->source() == Qt::MouseEventSynthesizedBySystem)) &&
       !(e->modifiers() & Qt::ControlModifier)) {
     doc.center -=
         QPointF(e->pixelDelta().isNull() ? e->angleDelta() : e->pixelDelta()) /
         doc.zoom;
     update();
   } else
-    magnify(std::pow(1.0016, e->angleDelta().y()), e->position());
+    magnify(std::pow(1.0016, e->angleDelta().y() ? e->angleDelta().y()
+                                                 : e->pixelDelta().y()),
+            e->position());
 }
 bool Backend::eventFilter(QObject *, QEvent *e) {
   auto type = e->type();
@@ -461,29 +528,8 @@ void Backend::paint(QPainter *p) {
     for (double y = std::ceil(visible.top() / step) * step;
          y < visible.bottom(); y += step)
       p->drawPoint(QPointF(x, y));
-  for (const auto &c : std::as_const(doc.cards)) {
-    if (!visible.intersects(c.box))
-      continue;
-    p->drawImage(c.box, c.image);
-    if (selection.contains(c.id) && mode == 0) {
-      p->setPen(QPen(accent, 2 / doc.zoom));
-      p->drawRect(c.box);
-      double d = 5 / doc.zoom;
-      p->fillRect(
-          QRectF(c.box.bottomRight() - QPointF(d, d), QSizeF(2 * d, 2 * d)),
-          accent);
-    }
-  }
-  if (doc.show)
-    for (const auto &s : std::as_const(doc.lines))
-      if ((doc.mask & (1 << s.ink)) && colors.size() > s.ink) {
-        p->setPen(QPen(colors[s.ink].value<QColor>(), s.width, Qt::SolidLine,
-                       Qt::RoundCap, Qt::RoundJoin));
-        if (s.points.size() == 1)
-          p->drawPoint(s.points.first());
-        else
-          p->drawPolyline(s.points);
-      }
+  doc.render(p, colors, accent, paper, true, visible,
+             mode == 0 ? selection : QSet<int>{}, mark);
   if (drag == Box) {
     p->setPen(QPen(accent, 1 / doc.zoom));
     auto fill = accent;
@@ -491,4 +537,71 @@ void Backend::paint(QPainter *p) {
     p->setBrush(fill);
     p->drawRect(QRectF(origin, world(pointer)).normalized());
   }
+}
+
+void Backend::publish(QString type, bool look, bool include) {
+  if (busy || drag != None)
+    return;
+  format = type;
+  layout = look;
+  captions = include;
+  if (type == "sources")
+    picker->folder();
+  else
+    picker->save(QUrl::fromLocalFile(QDir::homePath() + "/" +
+                                     (name().isEmpty() ? "Boared" : name()) +
+                                     "." + type));
+}
+int Backend::findMark(QPointF p) const {
+  if (doc.show)
+    for (int i = doc.lines.size() - 1; i >= 0; i--) {
+      auto &s = doc.lines[i];
+      if ((doc.mask & (1 << s.ink)) && s.touches(p, 5 / doc.zoom))
+        return i;
+    }
+  return -1;
+}
+void Backend::edit(bool caption) {
+  if (caption && single()) {
+    for (auto &c : doc.cards)
+      if (selection.contains(c.id)) {
+        editing = -3;
+        emit editor(2, c.caption, 0, 1, "", false);
+        return;
+      }
+  } else if (mark >= 0) {
+    editing = mark;
+    auto s = doc.lines[mark];
+    emit editor(s.text.isEmpty() ? 0 : 1, s.text, s.ink, s.width, s.font,
+                s.bold);
+  }
+}
+void Backend::apply(QString text, int color, double size, QString family,
+                    bool bold) {
+  auto old = doc;
+  if (editing == -3) {
+    for (auto &c : doc.cards)
+      if (selection.contains(c.id))
+        c.caption = text;
+  } else {
+    if (editing == -2) {
+      if (text.trimmed().isEmpty())
+        return;
+      tool(0);
+      selection.clear();
+      mark = doc.lines.size();
+      doc.lines.append({color, hit(textAt), size, {textAt}});
+    } else if (editing < 0 || editing >= doc.lines.size())
+      return;
+    auto &s = doc.lines[mark];
+    s.text = text;
+    s.ink = color;
+    s.width = size;
+    s.font = family;
+    s.bold = bold;
+    doc.mask |= 1 << color;
+    doc.show = true;
+  }
+  editing = -1;
+  commit(old);
 }

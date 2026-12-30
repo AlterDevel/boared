@@ -1,10 +1,12 @@
 #include "board.h"
+#include "theme.h"
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QTextStream>
+#include <cmath>
 
 int command(QStringList args) {
   bool json = args.removeAll("--json");
@@ -15,16 +17,21 @@ int command(QStringList args) {
     QTextStream(stdout)
         << (cmd == "--help"
                 ? "boared [open [FILE.boared]] | create OUTPUT.boared IMAGE... "
-                  "| check FILE.boared | skill install [--json]"
-                : "Boared 0.1.0")
+                  "| export FILE.boared OUTPUT [--manual|--lookbook] "
+                  "[--captions] [--sources] | check FILE.boared | skill "
+                  "install [--json]"
+                : "Boared 0.2.0")
         << Qt::endl;
     return 0;
   }
   if (cmd == "create" && args.size() >= 3 && args[1].endsWith(".boared")) {
     QList<QImage> images;
-    error = Board::images(args.mid(2), images);
+    QList<Source> sources;
+    error = Board::images(args.mid(2), images, &sources);
     if (error.isEmpty()) {
       b.place(images, {});
+      for (int i = 0; i < images.size(); i++)
+        b.cards[i].source = sources[i];
       b.arrange();
       auto bounds = b.bounds();
       b.center = bounds.center();
@@ -33,6 +40,26 @@ int command(QStringList args) {
         error = "Output already exists";
       else
         error = b.save(args[1]);
+    }
+  } else if (cmd == "export" && args.size() >= 3) {
+    bool manual = args.removeAll("--manual"),
+         look = args.removeAll("--lookbook"),
+         caps = args.removeAll("--captions"),
+         sources = args.removeAll("--sources");
+    QString type =
+        sources ? "sources" : QFileInfo(args.value(2)).suffix().toLower();
+    if (args.size() != 3 || (manual && look) ||
+        (!sources && QFileInfo::exists(args[2])))
+      error = "Invalid arguments or output exists";
+    else if ((error = Board::load(args[1], b)).isEmpty()) {
+      if (manual)
+        b.restore();
+      if (look)
+        b.arrange();
+      Theme t;
+      auto inks = t.inks();
+      error =
+          b.output(args[2], type, caps, inks, t.foreground(), t.background());
     }
   } else if (cmd == "check" && args.size() == 2)
     error = Board::load(args[1], b);
