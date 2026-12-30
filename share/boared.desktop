@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Boared
+Name[da]=Boared
+Name[ar]=Boared
+Comment=Arrange images and draw on moodboards
+Comment[da]=Arranger billeder og tegn på opslagstavler
+Comment[ar]=رتب الصور وارسم على لوحات الإلهام
+Keywords=Moodboard;Reference;Collage;Drawing;PureRef;
+Exec=boared %f
+Icon=boared
+Terminal=false
+Categories=Graphics;
+StartupWMClass=boared
+MimeType=application/x-boared;
