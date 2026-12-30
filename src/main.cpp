@@ -8,6 +8,7 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 
@@ -31,7 +32,7 @@ int main(int argc, char *argv[]) {
   if (args.value(0) == "open")
     args.removeFirst();
   app.setApplicationName("boared");
-  app.setApplicationVersion("0.3.0");
+  app.setApplicationVersion("0.4.0");
 
   // Matches the window to boared.desktop, so the compositor (Wayland app_id)
   // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -48,6 +49,10 @@ int main(int argc, char *argv[]) {
 
   Theme theme;
   Backend backend;
+  if (!qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT"))
+    backend.preferences(
+        QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) +
+        "/preferences.ini");
 
   QQmlApplicationEngine engine;
   QObject::connect(&translator, &Translator::changed, &engine,

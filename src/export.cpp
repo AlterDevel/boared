@@ -7,34 +7,92 @@
 #include <QSaveFile>
 #include <cmath>
 
-static QFont face(const Stroke &s) {
-  QFont f(s.font);
-  f.setBold(s.bold);
-  f.setPixelSize(100);
-  return f;
-}
-static QRectF textArea(const Stroke &s) {
-  return QFontMetricsF(face(s)).boundingRect(
-      QRectF(0, 0, 100000, 100000), Qt::AlignLeft | Qt::AlignTop, s.text);
-}
-QRectF Stroke::bounds() const {
-  if (frame.isValid()) {
-    auto size = frame;
-    if (!text.isEmpty()) {
-      double w = qMax(100., frame.width() * 100 / width - 40);
-      double h = QFontMetricsF(face(*this))
-                     .boundingRect(QRectF(0, 0, w, 1000000),
-                                   Qt::AlignLeft | Qt::AlignTop |
-                                       Qt::TextWordWrap | Qt::TextWrapAnywhere,
-                                   text)
-                     .height();
-      size.setWidth(qMax(frame.width(), 1.4 * width));
-      size.setHeight(qMax(frame.height(), (h + 32) * width / 100));
+#include <QAbstractTextDocumentLayout>
+#include <QCache>
+#include <QJsonDocument>
+#include <QPainterPath>
+#include <QRegularExpression>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextDocument>
+namespace {
+class BoardText final : public QTextDocument {
+  QVariant loadResource(int, const QUrl &) override { return {}; }
+};
+// Keep documents local to the paint or export thread. Scale a common
+// typesetting size so zooming or exporting does not change Markdown line
+// breaks.
+QTextDocument *typeset(const Stroke &s) {
+  thread_local QCache<QString, BoardText> cache(64);
+  double width =
+      s.frame.isValid() ? qMax(100., s.frame.width() * 100 / s.width - 40) : 0;
+  QString key =
+      s.font + ":" + QString::number(s.bold) + ":" +
+      QString::number(width, 'f', 3) + ":" +
+      QString::fromUtf8(QJsonDocument(s.spans).toJson(QJsonDocument::Compact)) +
+      ":" + s.text;
+  if (auto d = cache.object(key))
+    return d;
+  auto d = new BoardText;
+  QFont font(s.font);
+  font.setBold(s.bold);
+  font.setPointSizeF(75);
+  d->setDefaultFont(font);
+  d->setDocumentMargin(0);
+  d->setUseDesignMetrics(true);
+  auto source = s.text;
+  source.replace(QRegularExpression("(?<![ \\n])\\n(?!\\n)"), "  \n");
+  d->setMarkdown(source, QTextDocument::MarkdownFeatures(
+                             QTextDocument::MarkdownDialectGitHub) |
+                             QTextDocument::MarkdownNoHTML);
+  // Markdown drops list markers and delimiters. Match visible runs to the
+  // source before applying any font overrides, without changing heading
+  // weights.
+  if (!s.spans.empty()) {
+    struct Run {
+      int start, length;
+      QString font;
+    };
+    QList<Run> runs;
+    int offset = 0;
+    for (auto block = d->begin(); block.isValid(); block = block.next()) {
+      for (auto it = block.begin(); !it.atEnd(); ++it) {
+        auto fragment = it.fragment();
+        auto str = fragment.text();
+        if (str.isEmpty())
+          continue;
+        int pos = s.text.indexOf(str, offset);
+        if (pos < 0)
+          continue;
+        offset = pos + str.size();
+        for (auto item : s.spans) {
+          auto a = item.toArray();
+          int start = qMax(pos, a[0].toInt()), end = qMin(offset, a[1].toInt());
+          if (end > start)
+            runs.append({fragment.position() + start - pos, end - start,
+                         a[2].toString()});
+        }
+      }
     }
-    return QRectF(points.first(), size);
+    QTextCursor cursor(d);
+    for (auto &r : runs) {
+      cursor.setPosition(r.start);
+      cursor.setPosition(r.start + r.length, QTextCursor::KeepAnchor);
+      QTextCharFormat fmt;
+      fmt.setFontFamilies({r.font});
+      cursor.mergeCharFormat(fmt);
+    }
   }
-  if (isText())
-    return QRectF(points.first(), textArea(*this).size() * (width / 100));
+  d->setTextWidth(width ? width : -1);
+  cache.insert(key, d);
+  return d;
+}
+} // namespace
+QRectF Stroke::bounds() const {
+  if (isText()) {
+    auto size = (typeset(*this)->size() + QSizeF(40, 32)) * (width / 100);
+    return QRectF(points.first(), size.expandedTo(frame));
+  }
   return points.boundingRect().adjusted(-width, -width, width, width);
 }
 bool Stroke::touches(QPointF p, double margin) const {
@@ -65,25 +123,32 @@ void Stroke::paint(QPainter *p, QColor color) const {
       p->drawRect(box);
     }
     p->scale(width / 100, width / 100);
-    p->setFont(face(*this));
-    p->setPen(color);
-    if (frame.isValid()) {
-      QRectF area({}, box.size() * (100 / width));
-      p->drawText(area.adjusted(20, 15, -20, -15),
-                  Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap |
-                      Qt::TextWrapAnywhere,
-                  text);
-    } else
-      p->drawText(QRectF(0, 0, 100000, 100000), Qt::AlignLeft | Qt::AlignTop,
-                  text);
+    p->translate(20, 15);
+    QAbstractTextDocumentLayout::PaintContext context;
+    context.palette.setColor(QPalette::Text, color);
+    context.palette.setColor(QPalette::Link, color);
+    typeset(*this)->documentLayout()->draw(p, context);
     p->restore();
     return;
   }
-  p->setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-  if (points.size() == 1)
-    p->drawPoint(points.first());
-  else
-    p->drawPolyline(points);
+  QPainterPath path(points.first());
+  for (int i = 1; i + 1 < points.size(); ++i)
+    path.quadTo(points[i], (points[i] + points[i + 1]) * .5);
+  path.lineTo(points.last());
+  p->save();
+  p->setBrush(Qt::NoBrush);
+  for (auto layer :
+       {std::pair{1.32, .12}, std::pair{1.1, .25}, std::pair{.94, .88}}) {
+    auto shade = color;
+    shade.setAlphaF(layer.second);
+    p->setPen(QPen(shade, width * layer.first, Qt::SolidLine, Qt::RoundCap,
+                   Qt::RoundJoin));
+    if (points.size() == 1)
+      p->drawPoint(points.first());
+    else
+      p->drawPath(path);
+  }
+  p->restore();
 }
 void Board::render(QPainter *p, const QVariantList &colors, QColor fg,
                    QColor bg, bool captions, QRectF visible, QSet<int>,

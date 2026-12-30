@@ -2,21 +2,25 @@
 
 # Boared
 
-Boared is a local moodboard for Omarchy. Drop image files on the canvas, paste a copied image, or use **Add images**. Toggle **Lookbook** to align images in rows using their vertical positions and left-to-right order. A tall image spanning the side of a spread stays beside its neighbors. Turn it off to restore the previous positions, sizes, zoom and center. Saving in Lookbook keeps the manual layout too. Changes to image positions made while in Lookbook are temporary. Captions, annotation edits, additions and deletions persist. Try [Forms](share/Forms.boared) for a six-image example.
+Boared is a local moodboard for Omarchy. Drop image files on the canvas, paste a copied image, or use **Add images**. Turn on **Lookbook** to arrange images and text in rows. Drag an item toward its intended position and release. Nearby items settle into a new arrangement in 190 ms. Turning Lookbook off leaves the arranged layout in place. Undo steps back through layout changes. The manual layout remains available for export while Lookbook is on. Try [Forms](share/Forms.boared) for a six-image example.
 
-Drag an image to move it. Shift-click to extend a selection or drag a rectangle from empty space. Drag a selected image's lower-right handle to resize it proportionally. Double-click to focus. Pan with two fingers, the middle or right mouse button, or Space and a drag. Pinch or turn the wheel to zoom around the pointer.
+Drag an image to move it. In manual layout, **Snap** shows guides and aligns edges and centers within seven screen pixels. Press S to toggle it. Shift-click to extend a selection or drag a rectangle from empty space. Drag a selected image's lower-right handle to resize it proportionally. Double-click to focus. Pan with two fingers, the middle or right mouse button, or Space and a drag. Pinch or turn the wheel to zoom around the pointer.
 
 Choose a numbered ink and draw with a mouse or pen. A stroke that begins on an image follows it when moved or resized and is deleted with the image. Other strokes stay on the canvas. Click an eye to toggle one ink or **Annotations** to toggle all. Drawing turns the chosen ink back on. The eraser removes whole visible strokes. Inks follow the current Omarchy palette, so their appearance changes with the theme.
 
-Save with Ctrl+S. Each local `.boared` file embeds the decoded images as PNGs and retains the original bytes of new file imports. It stores their positions, sizes, stacking order, strokes, layer visibility and current view. Save again to remember a new viewpoint. Pan and zoom alone do not trigger a close warning. Files can be large with high-resolution images. Original image files stay untouched.
+Open recent at the top left lists up to eight boards opened or saved since upgrading. Ctrl+R opens the list. Clear history removes the list without deleting files.
+
+**Save and recovery.** Save a new board with Ctrl+S to give it a location. With Autosave enabled, edits write a separate recovery file after about two seconds of inactivity. For example, `Studio.boared` has a sibling named `Studio.autosave.boared`. Keep using Ctrl+S for manual checkpoints. When reopening the original with a newer recovery file, choose Recover to inspect those edits. Save to make them permanent or undo to return to the last manual checkpoint. The Autosave toggle in the footer persists across sessions.
+
+ Each local `.boared` file embeds the decoded images as PNGs and retains the original bytes of new file imports. It stores their positions, sizes, stacking order, strokes, layer visibility and current view. Save again to remember a new viewpoint. Pan and zoom alone do not trigger a close warning. Files can be large with high-resolution images. Original image files stay untouched.
 
 ## Annotations and exports
 
-Press T, drag a rectangle and type directly on the board. Click outside, press Ctrl+Enter or use the checkmark to finish. Escape cancels. Double-click text to revise it. The floating toolbar changes ink, line width, type size, bold weight and the optional border. The four typefaces are Inter, Noto Serif, Adwaita Mono and Vazirmatn. Existing labels retain their saved font until changed.
+Press T, drag a rectangle and type directly on the board. Click outside, press Ctrl+Enter or use the checkmark to finish. Escape cancels. Double-click text to revise it. The floating toolbar changes ink, line width, type size, bold weight and the optional border. Choose Futura, Futura BdCn BT, Georgia or Kalameh. Highlight words before choosing the typeface to change only that range. The editor shows Markdown source. Use H1–H3, Body, bullets, numbering, bold and italic, or type the Markdown directly. Finishing the edit renders the formatted text in the board and exports. Existing labels retain their saved font until changed.
 
 Use V and drag from blank space to select images, strokes and text together. Alt-drag isolates annotations, including those on an image. Shift-click toggles individual items. Drag the lower-right corner to scale the selection. Toolbar alignment moves attached marks with their parent image. The stacking buttons reorder within the image and annotation layers. Mirror keeps labels readable and leaves the original source file untouched.
 
-Select one or more images and press P for up to six sampled colors. Each image receives equal weight regardless of resolution. Transparent samples are ignored and partially opaque ones weighted by alpha. Boared clusters in OKLab, favors distinct accents and picks sampled colors close to the cluster centers. Percentages estimate the relative coverage of each cluster. Click a swatch to copy its hex value, or use Copy all. Press I and click an image to sample a specific pixel.
+Select one or more images and press P for up to six sampled colors. Each image receives equal weight regardless of resolution. Transparent samples are ignored and partially opaque ones weighted by alpha. Boared clusters in OKLab, favors distinct accents and picks sampled colors close to the cluster centers. Percentages estimate the relative coverage of each cluster. Click a swatch to copy its hex value, use Copy all, or choose Insert palette to add a movable image strip with hex codes and percentages. Press I and click an image to sample a specific pixel.
 
 Select one image and press C to edit its caption. Apply a blank caption to remove it.
 
@@ -30,6 +34,7 @@ Choose Source images to copy individual files into a folder without annotations.
 | --- | --- |
 | ? | Toggle the guide |
 | Ctrl+N / Ctrl+O | New board / open board |
+| Ctrl+R / S | Open recent / toggle snapping |
 | Ctrl+I / Ctrl+V | Import local images / paste |
 | Ctrl+S / Ctrl+Shift+S | Save / save as |
 | V / H / Space-drag | Select / pan / temporarily pan |

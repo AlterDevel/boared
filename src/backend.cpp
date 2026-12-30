@@ -8,10 +8,23 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QQuickWindow>
+#include <QSettings>
 #include <QtConcurrentRun>
 #include <cmath>
 
 Backend::Backend(FilePicker *p) : picker(p ? p : new PortalFilePicker(this)) {
+  backupTimer.setSingleShot(true);
+  connect(&backupTimer, &QTimer::timeout, this, &Backend::backup);
+  animation.setDuration(190);
+  animation.setStartValue(0.);
+  animation.setEndValue(1.);
+  animation.setEasingCurve(QEasingCurve::OutCubic);
+  connect(&animation, &QVariantAnimation::valueChanged, this,
+          [this] { update(); });
+  connect(&animation, &QVariantAnimation::finished, this, [this] {
+    startLayout = {};
+    emit changed();
+  });
   setAcceptedMouseButtons(Qt::AllButtons);
   setAcceptHoverEvents(true);
   connect(this, &Backend::changed, this, [this] { update(); });
@@ -98,7 +111,10 @@ void Backend::save(QString file) {
   }
   job([copy = doc, file] { return copy.save(file); },
       [this, file] {
+        backupTimer.stop();
+        autoStatus.clear();
         path = file;
+        remember(file);
         saved = doc;
         emit message(tr("Board saved"));
       });
@@ -108,12 +124,20 @@ void Backend::load(QString file) {
   job([b, file] { return Board::load(file, *b); },
       [this, b, file] {
         doc = saved = *b;
+        backupTimer.stop();
+        autoStatus.clear();
         path = file;
+        remember(file);
         selection.clear();
         marks.clear();
         past.clear();
         future.clear();
         tool(0);
+        QFile side(recovery());
+        if (QFileInfo(side).lastModified() > QFileInfo(file).lastModified() &&
+            side.open(QIODevice::ReadOnly) &&
+            side.read(64).startsWith("{\"autosave\":true,"))
+          emit newerBackup();
       });
 }
 void Backend::read(QStringList files, QPointF pos) {
@@ -148,12 +172,15 @@ void Backend::insert(const QList<QImage> &images, QPointF pos,
   for (int i = old.cards.size(); i < count(); i++)
     selection.insert(doc.cards[i].id);
   tool(0);
-  if (images.size() > 1)
+  if (lookbook())
+    reflow(true);
+  else if (images.size() > 1)
     fit(doc.bounds());
   commit(old);
 }
 void Backend::commit(const Board &old) {
   if (!(doc == old)) {
+    scheduleBackup();
     past.append(old);
     if (past.size() > 80)
       past.removeFirst();
@@ -208,8 +235,54 @@ void Backend::action(QString a) {
     return;
   auto pos = hover ? pointer : boundingRect().center();
   auto old = doc;
+  animation.stop();
+  if (a.startsWith("recent:")) {
+    load(a.mid(7));
+    return;
+  }
+  if (a == "recover") {
+    auto restored = std::make_shared<Board>();
+    auto file = recovery();
+    job([file, restored] { return Board::load(file, *restored); },
+        [this, restored] {
+          past.append(doc);
+          future.clear();
+          doc = *restored;
+          selection.clear();
+          marks.clear();
+          tool(0);
+        });
+    return;
+  }
+  if (a == "forget") {
+    recent.clear();
+    remember({});
+    emit changed();
+    return;
+  }
+  if (a == "autosave") {
+    autosave = !autosave;
+    autoStatus.clear();
+    if (!settings.isEmpty())
+      QSettings(settings, QSettings::IniFormat).setValue("autosave", autosave);
+    if (autosave)
+      scheduleBackup();
+    else
+      backupTimer.stop();
+    emit changed();
+    return;
+  }
+  if (a == "snap") {
+    snapping = !snapping;
+    if (!settings.isEmpty())
+      QSettings(settings, QSettings::IniFormat).setValue("snap", snapping);
+    emit changed();
+    return;
+  }
   if (a == "new") {
     doc = saved = Board{};
+    backupTimer.stop();
+    autoStatus.clear();
     path.clear();
     selection.clear();
     marks.clear();
@@ -252,6 +325,7 @@ void Backend::action(QString a) {
     if (!from.empty()) {
       to << doc;
       doc = from.takeLast();
+      scheduleBackup();
       selection.clear();
       marks.clear();
       emit changed();
@@ -262,6 +336,8 @@ void Backend::action(QString a) {
                   "bottom"}
           .contains(a)) {
     extra(a);
+    if (lookbook() && a == "duplicate")
+      reflow();
     commit(old);
     return;
   }
@@ -275,13 +351,13 @@ void Backend::action(QString a) {
             : a == "out" ? .8
                          : 1 / doc.zoom,
             boundingRect().center());
-  else if (a == "arrange" && count()) {
-    if (lookbook())
-      doc.restore();
-    else {
-      doc.arrange();
-      fit(doc.bounds());
-    }
+  else if (a == "arrange" && (arrangeable() || lookbook())) {
+    if (lookbook()) {
+      doc.manual.clear();
+      for (auto &s : doc.lines)
+        s.manualBox = {};
+    } else
+      reflow(true);
     selection.clear();
     marks.clear();
   } else if (a == "all") {
@@ -300,6 +376,7 @@ void Backend::action(QString a) {
     for (int i = doc.lines.size() - 1; i >= 0; i--)
       if (marks.contains(i))
         doc.lines.removeAt(i);
+    bool active = lookbook();
     for (int id : selection)
       doc.manual.remove(id);
     doc.cards.removeIf([&](const Card &c) { return selection.contains(c.id); });
@@ -307,6 +384,8 @@ void Backend::action(QString a) {
         [&](const Stroke &s) { return selection.contains(s.anchor); });
     selection.clear();
     marks.clear();
+    if (active)
+      reflow();
   }
   commit(old);
 }
@@ -320,6 +399,8 @@ void Backend::press(QPointF p, Qt::MouseButton button,
                     Qt::KeyboardModifiers mods, bool eraser) {
   if (typing() || busy || drag != None)
     return;
+  animation.stop();
+  guides.clear();
   before = doc;
   start = pointer = p;
   origin = world(p);
@@ -398,7 +479,7 @@ void Backend::press(QPointF p, Qt::MouseButton button,
   doc.show = true;
   doc.mask |= 1 << ink;
   drag = Draw;
-  doc.lines.append({ink, id, 3. / doc.zoom, {origin}});
+  doc.lines.append({ink, id, 5.5 / doc.zoom, {origin}});
   emit changed();
 }
 void Backend::move(QPointF p) {
@@ -406,8 +487,14 @@ void Backend::move(QPointF p) {
   auto point = world(p);
   if (drag == Pan)
     doc.center = before.center - (p - start) / doc.zoom;
-  if (drag == Move)
-    transformSelection(point - origin, 1);
+  if (drag == Move) {
+    if (point == origin) {
+      doc = before;
+      guides.clear();
+    } else
+      transformSelection(
+          point - origin + snap(initial.translated(point - origin)), 1);
+  }
   if (drag == Scale) {
     auto v = initial.bottomRight() - initial.topLeft();
     transformSelection({},
@@ -460,18 +547,22 @@ void Backend::finish() {
     doc.show = true;
     doc.mask |= 1 << ink;
     doc.lines.append({ink,
-                      hit(origin),
+                      0,
                       qMin(24 / doc.zoom, r.height() * .55),
                       {r.topLeft()},
                       "",
-                      "Inter",
+                      "Futura",
                       false,
                       r.size()});
     emit changed();
     emit beginText("");
     return;
   }
+  bool moved = (drag == Move || drag == Scale) && !(doc == before);
   drag = None;
+  guides.clear();
+  if (moved && lookbook() && (!selection.empty() || info()["text"].toBool()))
+    reflow();
   commit(before);
   before = {};
 }
@@ -591,7 +682,42 @@ void Backend::paint(QPainter *p) {
     for (double y = std::ceil(visible.top() / step) * step;
          y < visible.bottom(); y += step)
       p->drawPoint(QPointF(x, y));
+  if (animation.state() == QAbstractAnimation::Running &&
+      startLayout.cards.size() == doc.cards.size() &&
+      startLayout.lines.size() == doc.lines.size()) {
+    double t = animation.currentValue().toDouble();
+    Board frame = doc;
+    for (int i = 0; i < frame.cards.size(); i++) {
+      auto r = startLayout.cards.at(i).box;
+      auto b = doc.cards.at(i).box;
+      frame.cards[i].box = {r.topLeft() * (1 - t) + b.topLeft() * t,
+                            r.size() * (1 - t) + b.size() * t};
+    }
+    for (int i = 0; i < frame.lines.size(); i++) {
+      auto &line = frame.lines[i];
+      auto &src = startLayout.lines.at(i);
+      if (line.points.size() != src.points.size())
+        continue;
+      for (int j = 0; j < line.points.size(); j++)
+        line.points[j] = src.points[j] * (1 - t) + line.points[j] * t;
+      line.width = src.width * (1 - t) + line.width * t;
+      if (line.frame.isValid() && src.frame.isValid())
+        line.frame = src.frame * (1 - t) + line.frame * t;
+    }
+    p->resetTransform();
+    p->translate(boundingRect().center());
+    double z = doc.zoom * t + startLayout.zoom * (1 - t);
+    p->scale(z, z);
+    auto mid = doc.center * t + startLayout.center * (1 - t);
+    p->translate(-mid);
+    frame.render(p, colors, accent, paper, true,
+                 QRectF(mid - boundingRect().center() / z, size() / z));
+    return;
+  }
   doc.render(p, colors, accent, paper, true, visible, {}, editing);
+  p->setPen(QPen(accent, 1 / doc.zoom, Qt::DashLine));
+  for (auto guide : guides)
+    p->drawLine(guide);
   if (mode == 0 && selected() && !typing()) {
     p->setPen(QPen(accent, 1.3 / doc.zoom));
     for (auto &c : std::as_const(doc.cards))
@@ -635,4 +761,164 @@ int Backend::findMark(QPointF p) const {
         return i;
     }
   return -1;
+}
+
+void Backend::preferences(QString file) {
+  settings = file;
+  QSettings store(file, QSettings::IniFormat);
+  recent = store.value("recent").toStringList();
+  autosave = store.value("autosave", true).toBool();
+  snapping = store.value("snap", true).toBool();
+  emit changed();
+}
+void Backend::remember(QString file) {
+  if (!file.isEmpty()) {
+    file = QFileInfo(file).absoluteFilePath();
+    recent.removeAll(file);
+    recent.prepend(file);
+    recent = recent.mid(0, 8);
+  }
+  if (!settings.isEmpty())
+    QSettings(settings, QSettings::IniFormat).setValue("recent", recent);
+}
+QPointF Backend::snap(QRectF moving) {
+  guides.clear();
+  if (!snapping || lookbook())
+    return {};
+  double dx = 7 / doc.zoom, dy = dx;
+  QLineF x, y;
+  auto align = [&](QRectF r) {
+    for (double a : {moving.left(), moving.center().x(), moving.right()})
+      for (double b : {r.left(), r.center().x(), r.right()})
+        if (qAbs(b - a) < qAbs(dx)) {
+          dx = b - a;
+          x = {b, qMin(r.top(), moving.top()) - 12 / doc.zoom, b,
+               qMax(r.bottom(), moving.bottom()) + 12 / doc.zoom};
+        }
+    for (double a : {moving.top(), moving.center().y(), moving.bottom()})
+      for (double b : {r.top(), r.center().y(), r.bottom()})
+        if (qAbs(b - a) < qAbs(dy)) {
+          dy = b - a;
+          y = {qMin(r.left(), moving.left()) - 12 / doc.zoom, b,
+               qMax(r.right(), moving.right()) + 12 / doc.zoom, b};
+        }
+  };
+  for (auto &c : before.cards)
+    if (!selection.contains(c.id))
+      align(c.box);
+  if (before.show)
+    for (int i = 0; i < before.lines.size(); i++) {
+      auto &s = before.lines[i];
+      if (!marks.contains(i) && !selection.contains(s.anchor) &&
+          (before.mask & (1 << s.ink)))
+        align(s.bounds());
+    }
+  if (!x.isNull())
+    guides << x;
+  if (!y.isNull())
+    guides << y;
+  return {x.isNull() ? 0 : dx, y.isNull() ? 0 : dy};
+}
+void Backend::reflow(bool fitView) {
+  animation.stop();
+  startLayout = doc;
+  auto savedBoxes = doc.manual;
+  doc.manual.clear();
+  doc.arrange();
+  for (auto it = savedBoxes.cbegin(); it != savedBoxes.cend(); ++it)
+    if (doc.manual.contains(it.key()))
+      doc.manual[it.key()] = it.value();
+  if (!savedBoxes.empty()) {
+    doc.oldCenter = startLayout.oldCenter;
+    doc.oldZoom = startLayout.oldZoom;
+  }
+  if (!fitView && drag == None && !before.cards.empty() &&
+      !savedBoxes.empty()) {
+    // Reordering a row should not progressively inflate the spread.
+    QRectF priorExtent, nextExtent;
+    for (const auto &c : before.cards)
+      priorExtent |= c.box;
+    for (const auto &s : before.lines)
+      if (s.isText())
+        priorExtent |= s.bounds();
+    for (const auto &c : doc.cards)
+      nextExtent |= c.box;
+    for (const auto &s : doc.lines)
+      if (s.isText())
+        nextExtent |= s.bounds();
+    if (nextExtent.width() > 0 && priorExtent.width() > 0) {
+      double scale = priorExtent.width() / nextExtent.width();
+      auto translate = [&](QPointF p) {
+        return priorExtent.center() + (p - nextExtent.center()) * scale;
+      };
+      for (auto &c : doc.cards)
+        doc.transform(c,
+                      QRectF(translate(c.box.topLeft()), c.box.size() * scale));
+      for (auto &s : doc.lines)
+        if (s.isText()) {
+          s.points[0] = translate(s.points[0]);
+          s.width *= scale;
+          if (s.frame.isValid())
+            s.frame *= scale;
+        }
+    }
+  }
+  if (fitView)
+    fit(doc.bounds());
+  if (window())
+    animation.start();
+}
+
+QString Backend::recovery() const {
+  if (path.isEmpty())
+    return {};
+  QFileInfo f(path);
+  return f.dir().filePath(f.completeBaseName() + ".autosave.boared");
+}
+void Backend::pauseBackup(bool paused) {
+  backupPaused = paused;
+  if (paused)
+    backupTimer.stop();
+  else if (dirty())
+    scheduleBackup();
+}
+void Backend::scheduleBackup() {
+  if (backupPaused || !autosave || path.isEmpty())
+    return;
+  autoStatus.clear();
+  backupTimer.start(1800);
+}
+void Backend::backup() {
+  if (backupPaused || !autosave || path.isEmpty())
+    return;
+  if (writing || busy || drag != None) {
+    backupTimer.start(600);
+    return;
+  }
+  if (!dirty())
+    return;
+  auto file = recovery();
+  writing = true;
+  autoStatus = "writing";
+  emit changed();
+  auto watcher = new QFutureWatcher<QString>(this);
+  auto lock = std::make_shared<QEventLoopLocker>();
+  connect(watcher, &QFutureWatcher<QString>::finished, this,
+          [this, watcher, file, lock] {
+            auto error = watcher->result();
+            watcher->deleteLater();
+            writing = false;
+            if (file != recovery() || !autosave)
+              return;
+            if (!error.isEmpty()) {
+              autoStatus = "error";
+              emit message(error);
+            } else if (!backupTimer.isActive() && dirty())
+              autoStatus = "saved";
+            else
+              autoStatus.clear();
+            emit changed();
+          });
+  watcher->setFuture(
+      QtConcurrent::run([copy = doc, file] { return copy.save(file, true); }));
 }

@@ -51,12 +51,21 @@ void Board::restore() {
   for (auto &c : cards)
     if (manual.contains(c.id))
       transform(c, manual.value(c.id));
+  for (auto &s : lines)
+    if (s.manualBox.isValid()) {
+      double factor = s.manualBox.width() / s.bounds().width();
+      s.points[0] = s.manualBox.topLeft();
+      s.width *= factor;
+      if (s.frame.isValid())
+        s.frame *= factor;
+      s.manualBox = {};
+    }
   manual.clear();
   center = oldCenter;
   zoom = oldZoom;
 }
 void Board::arrange() {
-  if (!manual.isEmpty() || cards.isEmpty())
+  if (!manual.isEmpty())
     return;
   oldCenter = center;
   oldZoom = zoom;
@@ -67,6 +76,27 @@ void Board::arrange() {
     order << &c;
     extent |= c.box;
   }
+  // Temporary layout rectangles let text participate without rasterizing it.
+  QList<Card> textBoxes;
+  for (int i = 0; i < lines.size(); ++i) {
+    auto &s = lines[i];
+    if (!s.isText())
+      continue;
+    s.anchor = 0;
+    auto r = s.bounds();
+    if (r.isEmpty())
+      continue;
+    if (!s.manualBox.isValid())
+      s.manualBox = r;
+    textBoxes.append({-i - 1, r, {}});
+    extent |= r;
+  }
+  for (auto &c : textBoxes)
+    order << &c;
+  if (order.empty())
+    return;
+  if (!textBoxes.empty())
+    manual[0] = {};
   // Keep a full-height edge image beside its neighbors instead of folding it
   // into one of the smaller rows.
   Card *lead = nullptr;
@@ -141,6 +171,15 @@ void Board::arrange() {
   auto offset = extent.center() - QPointF(w / 2, (y - 14) / 2);
   for (auto &c : cards)
     transform(c, boxes[c.id].translated(offset));
+  for (auto &c : textBoxes) {
+    auto &s = lines[-c.id - 1];
+    auto r = boxes[c.id].translated(offset);
+    s.points[0] = r.topLeft();
+    double scale = r.width() / c.box.width();
+    s.width *= scale;
+    if (s.frame.isValid())
+      s.frame *= scale;
+  }
 }
 QString Board::images(const QStringList &paths, QList<QImage> &out,
                       QList<Source> *sources) {
@@ -162,7 +201,13 @@ QString Board::images(const QStringList &paths, QList<QImage> &out,
   }
   return {};
 }
-QString Board::save(const QString &path) const {
+QString Board::save(const QString &path, bool recovery) const {
+  if (recovery && QFileInfo::exists(path)) {
+    QFile previous(path);
+    if (!previous.open(QIODevice::ReadOnly) ||
+        !previous.read(64).startsWith("{\"autosave\":true,"))
+      return QObject::tr("Autosave filename already in use");
+  }
   QJsonArray photos, marks;
   for (const auto &c : cards) {
     QByteArray bytes;
@@ -187,7 +232,9 @@ QString Board::save(const QString &path) const {
       a.append(p.y());
     }
     a.append(QJsonArray{s.text, s.font, s.bold, s.frame.width(),
-                        s.frame.height(), s.border});
+                        s.frame.height(), s.border, s.manualBox.x(),
+                        s.manualBox.y(), s.manualBox.width(),
+                        s.manualBox.height(), s.spans});
     marks.append(a);
   }
   QSaveFile f(path);
@@ -197,6 +244,7 @@ QString Board::save(const QString &path) const {
   auto data =
       QJsonDocument(
           QJsonObject{
+              {"autosave", recovery},
               {"boared", 2},
               {"manualView", QJsonArray{oldCenter.x(), oldCenter.y(), oldZoom}},
               {"images", photos},
@@ -283,6 +331,19 @@ QString Board::load(const QString &path, Board &result) {
         s.frame = {style.at(3).toDouble(), style.at(4).toDouble()};
       }
       s.border = style.at(5).toBool();
+      for (auto value : style.at(10).toArray()) {
+        auto a = value.toArray();
+        if (a.at(0).toInt(-1) >= 0 && a.at(1).toInt() > a.at(0).toInt() &&
+            a.at(1).toInt() <= s.text.size() && a.at(2).isString())
+          s.spans.append(a);
+      }
+      if (valid(style.at(6)) && valid(style.at(7)) && valid(style.at(8)) &&
+          valid(style.at(9)) && style.at(8).toDouble() > 0 &&
+          style.at(9).toDouble() > 0) {
+        s.manualBox = {style.at(6).toDouble(), style.at(7).toDouble(),
+                       style.at(8).toDouble(), style.at(9).toDouble()};
+        b.manual[0] = {};
+      }
     }
     if (s.ink < 0 || s.ink >= 8 || !ids.contains(s.anchor) || !valid(a.at(2)) ||
         s.width <= 0 || a.size() < 5 || a.size() % 2 == 0)

@@ -152,3 +152,43 @@ void Backend::copyColors(QString value) {
   QGuiApplication::clipboard()->setText(value);
   emit message(tr("Copied %1").arg(value));
 }
+
+#include <QPainter>
+void Backend::insertPalette(QVariantList samples) {
+  if (samples.empty() || busy || typing() || drag != None)
+    return;
+  int n = samples.size();
+  QImage strip(216 * n + 48, 324, QImage::Format_RGB32);
+  strip.fill(paper);
+  QPainter p(&strip);
+  p.setRenderHint(QPainter::TextAntialiasing);
+  QFont font("Futura");
+  font.setPixelSize(33);
+  for (int i = 0; i < n; ++i) {
+    auto data = samples[i].toMap();
+    int x = 24 + i * 216;
+    QString hex = data["hex"].toString();
+    p.fillRect(x, 24, 216, 190, QColor(hex));
+    p.setPen(foreground);
+    p.setFont(font);
+    p.drawText(QRect(x, 222, 216, 45), Qt::AlignCenter, hex);
+    QFont small("Georgia");
+    small.setPixelSize(23);
+    small.setItalic(true);
+    p.setFont(small);
+    p.drawText(QRect(x, 266, 216, 34), Qt::AlignCenter,
+               QString::number(data["share"].toInt()) + "%");
+  }
+  p.end();
+  auto r = boundsOfSelection();
+  QPointF pos = boundingRect().center();
+  if (!r.isEmpty())
+    pos += (QPointF(r.center().x(),
+                    r.bottom() + 20 +
+                        qMin(150., 180. * strip.height() / strip.width())) -
+            doc.center) *
+           doc.zoom;
+  insert({strip}, pos);
+  if (!lookbook())
+    fit(doc.bounds());
+}

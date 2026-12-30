@@ -31,7 +31,7 @@ ApplicationWindow {
         if (backend.typing)
             inlineText.forceActiveFocus();
     }
-    readonly property bool ready: !backend.typing && !paletteBox.visible && !editBox.visible && !exportsBox.visible && !help.visible && !confirm.visible && !backend.busy
+    readonly property bool ready: !backend.typing && !restoreBox.visible && !recents.visible && !paletteBox.visible && !editBox.visible && !exportsBox.visible && !help.visible && !confirm.visible && !backend.busy
     property bool forceClose: false
     property string pending: "open"
     function openBoard(next = "open") {
@@ -78,7 +78,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "?"
-        enabled: !backend.typing && !paletteBox.visible && !editBox.visible && !exportsBox.visible && !confirm.visible
+        enabled: !backend.typing && !restoreBox.visible && !recents.visible && !paletteBox.visible && !editBox.visible && !exportsBox.visible && !confirm.visible
         onActivated: help.visible ? help.close() : help.open()
     }
     Shortcut {
@@ -297,6 +297,16 @@ ApplicationWindow {
         enabled: win.ready
         onActivated: backend.extract()
     }
+    Shortcut {
+        sequence: "Ctrl+R"
+        enabled: win.ready
+        onActivated: recents.open()
+    }
+    Shortcut {
+        sequence: "S"
+        enabled: win.ready
+        onActivated: backend.action("snap")
+    }
     component Txt: Text {
         color: theme.foreground
         font.pixelSize: 14
@@ -408,16 +418,23 @@ ApplicationWindow {
                     font.bold: true
                     Layout.rightMargin: 9
                 }
+                Tool {
+                    id: recentButton
+                    glyph: "M10 2A8 8 0 1 1 2 10 M2 4V10H8 M10 5V10L14 12"
+                    label: win.width > 910 ? qsTr("Open recent") : ""
+                    hint: qsTr("Open recent") + "   Ctrl+R"
+                    onClicked: recents.open()
+                }
                 Txt {
                     text: (backend.dirty ? "• " : "") + (backend.name || qsTr("Untitled"))
                     color: win.muted
                     elide: Text.ElideMiddle
                     Layout.fillWidth: true
-                    visible: win.width > 850
+                    visible: win.width > 990
                 }
                 Item {
                     Layout.fillWidth: true
-                    visible: win.width <= 850
+                    visible: win.width <= 990
                 }
                 Tool {
                     glyph: "M4 2H12L16 6V18H4Z M12 2V6H16 M7 12H13 M10 9V15"
@@ -426,13 +443,13 @@ ApplicationWindow {
                 }
                 Tool {
                     glyph: "M2 6V16H18V6H9L7 3H2Z M2 8H18"
-                    label: win.width > 1070 ? qsTr("Open") : ""
+                    label: win.width > 1180 ? qsTr("Open") : ""
                     hint: qsTr("Open board") + "   Ctrl+O"
                     onClicked: win.openBoard()
                 }
                 Tool {
                     glyph: "M3 3H14L17 6V17H3Z M6 3V8H13V3 M6 17V11H14V17"
-                    label: win.width > 1070 ? qsTr("Save") : ""
+                    label: win.width > 1180 ? qsTr("Save") : ""
                     hint: qsTr("Save board") + "   Ctrl+S"
                     onClicked: backend.action("save")
                 }
@@ -462,7 +479,7 @@ ApplicationWindow {
                     active: backend.lookbook
                     glyph: win.layoutIcon
                     label: qsTr("Lookbook")
-                    enabled: backend.count > 0
+                    enabled: backend.arrangeable || backend.lookbook
                     hint: qsTr("Arrange images") + "   L"
                     onClicked: backend.action("arrange")
                 }
@@ -502,7 +519,7 @@ ApplicationWindow {
                 z: 4
                 x: canvas.box.x
                 y: canvas.box.y
-                width: Math.max(canvas.box.width,inlineText.font.pixelSize*1.4)
+                width: Math.max(canvas.box.width, inlineText.font.pixelSize * 1.4)
                 height: Math.max(canvas.box.height, inlineText.contentHeight + inlineText.topPadding * 2)
                 color: Qt.alpha(theme.background, .68)
                 border.color: canvas.info.border ? inlineText.color : theme.accent
@@ -511,7 +528,8 @@ ApplicationWindow {
                 TextEdit {
                     id: inlineText
                     enabled: backend.typing
-                    onEnabledChanged: if (!enabled) canvas.forceActiveFocus()
+                    onEnabledChanged: if (!enabled)
+                        canvas.forceActiveFocus()
                     objectName: "inlineText"
                     anchors.fill: parent
                     color: win.inks[Math.max(0, canvas.info.ink)]
@@ -520,6 +538,39 @@ ApplicationWindow {
                     font.pixelSize: Math.max(1, Math.round(canvas.info.size * backend.zoom))
                     font.family: canvas.info.font
                     font.bold: canvas.info.bold
+                    persistentSelection: true
+                    onTextChanged: if (backend.typing)
+                        backend.updateText(text)
+                    function prefix(prefix) {
+                        const start = selectionStart, end = selectionEnd;
+                        const first = start === 0 ? 0 : text.lastIndexOf("\n", start - 1) + 1;
+                        const selected = text.slice(first, end);
+                        const positions = [first];
+                        for (let i = 0; i < selected.length - 1; i++)
+                            if (selected[i] === "\n")
+                                positions.push(first + i + 1);
+                        let change = 0;
+                        for (let i = positions.length - 1; i >= 0; i--) {
+                            const pos = positions[i];
+                            const existing = text.slice(pos).match(/^(?:#{1,6}|[-*+]|[0-9]+[.]) +/);
+                            const before = existing ? existing[0].length : 0;
+                            const next = prefix === "1. " ? String(i + 1) + ". " : prefix;
+                            if (before)
+                                remove(pos, pos + before);
+                            if (next.length)
+                                insert(pos, next);
+                            change += next.length - before;
+                        }
+                        forceActiveFocus();
+                        cursorPosition = Math.max(first, Math.min(length, end + change));
+                    }
+                    function wrap(token) {
+                        const start = selectionStart, end = selectionEnd;
+                        insert(end, token);
+                        insert(start, token);
+                        forceActiveFocus();
+                        select(start + token.length, end + token.length);
+                    }
                     wrapMode: TextEdit.Wrap
                     selectByMouse: true
                     textFormat: TextEdit.PlainText
@@ -541,7 +592,7 @@ ApplicationWindow {
                 z: 6
                 visible: canvas.info.active && canvas.box.x + canvas.box.width >= 0 && canvas.box.x <= canvas.width && canvas.box.y + canvas.box.height >= 0 && canvas.box.y <= canvas.height
                 property var dataSet: canvas.info
-                width: Math.max(actions.visible ? actions.width : 0, styles.visible ? styles.width : 0) + 12
+                width: Math.max(actions.visible ? actions.width : 0, styles.visible ? styles.width : 0, types.visible ? types.width : 0) + 12
                 height: barColumn.height + 10
                 x: Math.max(3, Math.min(canvas.width - width - 3, canvas.box.x + canvas.box.width / 2 - width / 2))
                 y: Math.max(3, Math.min(canvas.height - height - 3, canvas.box.y > height + 12 ? canvas.box.y - height - 10 : canvas.box.y + canvas.box.height + 10))
@@ -608,11 +659,14 @@ ApplicationWindow {
                             width: 144
                             height: 36
                             Material.roundedScale: theme.radius
-                            model: ["Inter", "Noto Serif", "Adwaita Mono", "Vazirmatn"]
+                            model: ["Georgia", "Futura", "Futura BdCn BT", "Kalameh"]
                             currentIndex: model.indexOf(bar.dataSet.font)
-                            displayText: bar.dataSet.font || "Inter"
-                            onActivated: {
-                                backend.style("font", currentText);
+                            displayText: bar.dataSet.font || "Georgia"
+                            onActivated: index => {
+                                if (backend.typing && inlineText.selectionStart !== inlineText.selectionEnd)
+                                    backend.rangeFont(inlineText.selectionStart, inlineText.selectionEnd, model[index]);
+                                else
+                                    backend.style("font", model[index]);
                                 win.refocus();
                             }
                         }
@@ -645,7 +699,10 @@ ApplicationWindow {
                             active: bar.dataSet.bold
                             hint: qsTr("Bold")
                             onClicked: {
-                                backend.style("bold", !bar.dataSet.bold);
+                                if (backend.typing && inlineText.selectedText.length)
+                                    inlineText.wrap("**");
+                                else
+                                    backend.style("bold", !bar.dataSet.bold);
                                 win.refocus();
                             }
                         }
@@ -665,6 +722,48 @@ ApplicationWindow {
                             primary: true
                             hint: qsTr("Apply")
                             onClicked: backend.endText(inlineText.text)
+                        }
+                    }
+                    Row {
+                        id: types
+                        visible: backend.typing
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 2
+                        Tool {
+                            label: qsTr("Body")
+                            onClicked: inlineText.prefix("")
+                        }
+                        Repeater {
+                            model: ["H1", "H2", "H3"]
+                            Tool {
+                                required property int index
+                                required property string modelData
+                                label: modelData
+                                onClicked: inlineText.prefix("#".repeat(index + 1) + " ")
+                            }
+                        }
+                        Divider {}
+                        Tool {
+                            label: "•  ≡"
+                            hint: qsTr("Bullets")
+                            onClicked: inlineText.prefix("- ")
+                        }
+                        Tool {
+                            label: "1.  ≡"
+                            hint: qsTr("Numbered list")
+                            onClicked: inlineText.prefix("1. ")
+                        }
+                        Tool {
+                            label: "𝑰"
+                            hint: qsTr("Italic")
+                            onClicked: inlineText.wrap("*")
+                        }
+                        Txt {
+                            text: "Markdown"
+                            color: win.muted
+                            height: 36
+                            font.pixelSize: 12
+                            leftPadding: 12
                         }
                     }
                     Row {
@@ -922,6 +1021,19 @@ ApplicationWindow {
                     elide: Text.ElideRight
                 }
                 Tool {
+                    label: backend.autoStatus === "writing" ? qsTr("Saving…") : backend.autoStatus === "saved" ? qsTr("Autosaved") : backend.autoStatus === "error" ? qsTr("Save failed") : qsTr("Autosave")
+                    active: backend.autosave
+                    hint: backend.recovery || qsTr("Save the board first to enable recovery copies")
+                    onClicked: backend.action("autosave")
+                }
+                Tool {
+                    label: qsTr("Snap")
+                    glyph: "M3 2V18 M17 2V18 M7 5H13V15H7Z"
+                    hint: qsTr("Snap") + "   S"
+                    active: backend.snapping
+                    onClicked: backend.action("snap")
+                }
+                Tool {
                     glyph: "M4 10H16"
                     onClicked: backend.action("out")
                 }
@@ -997,6 +1109,7 @@ ApplicationWindow {
     }
     Sheet {
         id: confirm
+        onVisibleChanged: backend.pauseBackup(visible)
         objectName: "confirm"
         contentItem: Column {
             spacing: 20
@@ -1063,7 +1176,7 @@ ApplicationWindow {
                     columnSpacing: 24
                     rowSpacing: 8
                     Repeater {
-                        model: [["Ctrl+I / Ctrl+V", qsTr("Add / paste images")], ["V / H", qsTr("Select / pan")], ["Ctrl+O", qsTr("Open board")], ["D / E", qsTr("Draw / erase stroke")], ["Ctrl+S", qsTr("Save board")], ["1 – 8", qsTr("Choose ink")], ["Ctrl+Shift+S", qsTr("Save as")], ["A", qsTr("Toggle annotations")], ["Ctrl+Z", qsTr("Undo")], ["F", qsTr("Focus selection")], ["Ctrl+Shift+Z", qsTr("Redo")], ["Ctrl+F", qsTr("Fit all")], ["Ctrl+A", qsTr("Select all")], ["+ (=) / − / 0", qsTr("Zoom in / out / reset")], ["Del", qsTr("Delete selection")], ["L / Ctrl+P", qsTr("Arrange images")], ["Esc", qsTr("Clear selection / exit tool")], ["? / Q", qsTr("Help / quit")], ["Ctrl+N", qsTr("New board")], ["T", qsTr("Text box")], ["C", qsTr("Caption")], ["Return", qsTr("Edit annotation")], ["Ctrl+E", qsTr("Export")], ["Ctrl+D", qsTr("Duplicate")], ["Ctrl+]", qsTr("Bring to front")], ["Ctrl+[", qsTr("Send to back")], ["M", qsTr("Mirror")], ["I", qsTr("Sample color")], ["P", qsTr("Image palette")], ["Alt + drag", qsTr("Select annotations")], ["Ctrl+Enter", qsTr("Apply")]]
+                        model: [["Ctrl+I / Ctrl+V", qsTr("Add / paste images")], ["V / H", qsTr("Select / pan")], ["Ctrl+O", qsTr("Open board")], ["D / E", qsTr("Draw / erase stroke")], ["Ctrl+S", qsTr("Save board")], ["1 – 8", qsTr("Choose ink")], ["Ctrl+Shift+S", qsTr("Save as")], ["A", qsTr("Toggle annotations")], ["Ctrl+Z", qsTr("Undo")], ["F", qsTr("Focus selection")], ["Ctrl+Shift+Z", qsTr("Redo")], ["Ctrl+F", qsTr("Fit all")], ["Ctrl+A", qsTr("Select all")], ["+ (=) / − / 0", qsTr("Zoom in / out / reset")], ["Del", qsTr("Delete selection")], ["L / Ctrl+P", qsTr("Arrange images")], ["Esc", qsTr("Clear selection / exit tool")], ["? / Q", qsTr("Help / quit")], ["Ctrl+N", qsTr("New board")], ["T", qsTr("Text box")], ["C", qsTr("Caption")], ["Return", qsTr("Edit annotation")], ["Ctrl+E", qsTr("Export")], ["Ctrl+D", qsTr("Duplicate")], ["Ctrl+]", qsTr("Bring to front")], ["Ctrl+[", qsTr("Send to back")], ["M", qsTr("Mirror")], ["I", qsTr("Sample color")], ["P", qsTr("Image palette")], ["Alt + drag", qsTr("Select annotations")], ["Ctrl+Enter", qsTr("Apply")], ["Ctrl+R", qsTr("Open recent")], ["S", qsTr("Snap")]]
                         RowLayout {
                             required property var modelData
                             Layout.fillWidth: true
@@ -1181,18 +1294,49 @@ ApplicationWindow {
     }
     Connections {
         target: backend
+        function onNewerBackup() {
+            restoreBox.open();
+        }
         function onCaptionRequested(value) {
             captionField.text = value;
             editBox.open();
         }
         function onBeginText(value) {
             inlineText.text = value;
+            backend.watchEditor(inlineText.textDocument);
             inlineText.forceActiveFocus();
             inlineText.cursorPosition = value.length;
         }
         function onPaletteReady(colors) {
             paletteBox.samples = colors;
             paletteBox.open();
+        }
+    }
+    Sheet {
+        id: restoreBox
+        objectName: "restoreBox"
+        contentItem: Column {
+            spacing: 16
+            Txt {
+                text: qsTr("A newer autosave is available")
+                font.pixelSize: 19
+                font.bold: true
+            }
+            Row {
+                spacing: 8
+                Tool {
+                    label: qsTr("Keep saved version")
+                    onClicked: restoreBox.close()
+                }
+                Tool {
+                    primary: true
+                    label: qsTr("Recover")
+                    onClicked: {
+                        restoreBox.close();
+                        backend.action("recover");
+                    }
+                }
+            }
         }
     }
     Sheet {
@@ -1237,7 +1381,7 @@ ApplicationWindow {
         id: paletteBox
         property var samples: []
         objectName: "palette"
-        width: Math.max(360, 48 + samples.length * 104)
+        width: Math.max(440, 48 + samples.length * 104)
         contentItem: ColumnLayout {
             spacing: 16
             Txt {
@@ -1290,11 +1434,94 @@ ApplicationWindow {
                 }
                 Tool {
                     label: qsTr("Copy all")
-                    primary: true
                     onClicked: {
                         backend.copyColors(paletteBox.samples.map(s => s.hex).join(" "));
                         paletteBox.close();
                     }
+                }
+                Tool {
+                    label: qsTr("Insert palette")
+                    primary: true
+                    objectName: "insertPalette"
+                    onClicked: {
+                        paletteBox.close();
+                        backend.insertPalette(paletteBox.samples);
+                    }
+                }
+            }
+        }
+    }
+
+    Popup {
+        id: recents
+        objectName: "recents"
+        modal: true
+        focus: true
+        padding: 10
+        x: win.rtl ? win.width - width - 15 : 15
+        y: 54
+        width: Math.min(win.width - 30, 440)
+        background: Rectangle {
+            color: win.panel
+            radius: theme.radius
+            border.color: win.edge
+        }
+        contentItem: Column {
+            spacing: 4
+            LayoutMirroring.enabled: win.rtl
+            LayoutMirroring.childrenInherit: true
+            RowLayout {
+                width: parent.width
+                Txt {
+                    text: qsTr("Open recent")
+                    font.bold: true
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 10
+                }
+                Tool {
+                    label: qsTr("Clear history")
+                    enabled: backend.recent.length > 0
+                    onClicked: backend.action("forget")
+                }
+            }
+            Txt {
+                visible: backend.recent.length === 0
+                text: qsTr("No recent boards")
+                color: win.muted
+                height: 40
+                leftPadding: 10
+            }
+            Repeater {
+                model: backend.recent
+                Rectangle {
+                    required property string modelData
+                    width: parent.width
+                    height: Math.min(44, (win.height - 190) / 8)
+                    radius: theme.radius
+                    color: entry.containsMouse ? Qt.alpha(theme.accent, .15) : "transparent"
+                    Txt {
+                        anchors.fill: parent
+                        anchors.margins: 9
+                        text: parent.modelData
+                        elide: Text.ElideMiddle
+                    }
+                    MouseArea {
+                        id: entry
+                        hoverEnabled: true
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            recents.close();
+                            win.openBoard("recent:" + parent.modelData);
+                        }
+                    }
+                }
+            }
+            Tool {
+                label: qsTr("Open board") + "…"
+                onClicked: {
+                    recents.close();
+                    win.openBoard();
                 }
             }
         }

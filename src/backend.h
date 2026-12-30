@@ -1,10 +1,20 @@
 #pragma once
 #include "board.h"
+#include <QPointer>
 #include <QQuickPaintedItem>
 #include <QSet>
+#include <QSyntaxHighlighter>
+#include <QTimer>
+#include <QVariantAnimation>
 class FilePicker;
 class Backend : public QQuickPaintedItem {
   Q_OBJECT
+  Q_PROPERTY(bool autosave MEMBER autosave NOTIFY changed)
+  Q_PROPERTY(QString recovery READ recovery NOTIFY changed)
+  Q_PROPERTY(QString autoStatus MEMBER autoStatus NOTIFY changed)
+  Q_PROPERTY(QStringList recent MEMBER recent NOTIFY changed)
+  Q_PROPERTY(bool snapping MEMBER snapping NOTIFY changed)
+  Q_PROPERTY(bool arrangeable READ arrangeable NOTIFY changed)
   Q_PROPERTY(bool lookbook READ lookbook NOTIFY changed)
   Q_PROPERTY(bool single READ single NOTIFY changed)
   Q_PROPERTY(QVariantMap info READ info NOTIFY changed)
@@ -34,6 +44,23 @@ public:
   QString name() const;
   bool selected() const { return !marks.empty() || !selection.empty(); }
   bool single() const { return selection.size() == 1; }
+  QString recovery() const;
+  void scheduleBackup();
+  Q_INVOKABLE void pauseBackup(bool paused);
+  Q_INVOKABLE void watchEditor(QObject *);
+  Q_INVOKABLE void updateText(QString);
+  Q_INVOKABLE void rangeFont(int, int, QString);
+  void preferences(QString file);
+  void remember(QString file);
+  bool arrangeable() const {
+    if (count())
+      return true;
+    for (auto &s : doc.lines)
+      if (s.isText())
+        return true;
+    return false;
+  }
+  Q_INVOKABLE void insertPalette(QVariantList samples);
   bool lookbook() const { return !doc.manual.isEmpty(); }
   Q_INVOKABLE void edit(bool caption = false);
   QVariantMap info() const;
@@ -65,6 +92,7 @@ public:
   void insert(const QList<QImage> &, QPointF, QList<Source> sources = {});
   void paint(QPainter *) override;
 signals:
+  void newerBackup();
   void paletteReady(QVariantList colors);
   void beginText(QString value);
   void captionRequested(QString value);
@@ -84,6 +112,20 @@ protected:
   void mouseUngrabEvent() override;
 
 private:
+  QStringList recent;
+  QPointer<QSyntaxHighlighter> highlighter;
+  QTimer backupTimer;
+  bool backupPaused = false;
+  bool autosave = true, writing = false;
+  QString autoStatus;
+  void backup();
+  QString settings;
+  bool snapping = true;
+  QList<QLineF> guides;
+  QPointF snap(QRectF);
+  QVariantAnimation animation;
+  Board startLayout;
+  void reflow(bool fitView = false);
   Board doc, saved, before;
   QList<Board> past, future;
   QSet<int> selection;

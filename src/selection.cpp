@@ -14,18 +14,20 @@ QVariantMap Backend::info() const {
   auto r = boundsOfSelection();
   QRectF screen(boundingRect().center() + (r.topLeft() - doc.center) * doc.zoom,
                 r.size() * doc.zoom);
-  QVariantMap v{{"box", screen},
-                {"active", selected() && mode == 0 && drag == None},
-                {"images", selection.size()},
-                {"marks", marks.size()},
-                {"text", false},
-                {"stroke", false},
-                {"ink", -1},
-                {"font", "Inter"},
-                {"size", 24.},
-                {"width", 3.},
-                {"bold", false},
-                {"border", false}};
+  QVariantMap v{
+      {"box", screen},
+      {"active", selected() && mode == 0 && drag == None &&
+                     animation.state() != QAbstractAnimation::Running},
+      {"images", selection.size()},
+      {"marks", marks.size()},
+      {"text", false},
+      {"stroke", false},
+      {"ink", -1},
+      {"font", "Inter"},
+      {"size", 24.},
+      {"width", 3.},
+      {"bold", false},
+      {"border", false}};
   bool first = true;
   for (int i : marks) {
     auto &s = doc.lines.at(i);
@@ -82,8 +84,10 @@ void Backend::endText(QString value, bool cancel) {
     doc = prior;
     marks.clear();
   } else
-    doc.lines[editing].text = value;
+    updateText(value);
   editing = -1;
+  if (!cancel && !value.trimmed().isEmpty() && lookbook())
+    reflow();
   commit(prior);
   prior = {};
 }
@@ -110,10 +114,14 @@ void Backend::style(QString key, QVariant value) {
     if (key == "border")
       s.border = value.toBool();
   }
-  if (typing())
+  if (typing()) {
+    scheduleBackup();
     emit changed();
-  else
+  } else {
+    if (lookbook() && (key == "font" || key == "size" || key == "bold"))
+      reflow();
     commit(old);
+  }
 }
 void Backend::transformSelection(QPointF delta, double ratio) {
   auto map = [&](QPointF p) {

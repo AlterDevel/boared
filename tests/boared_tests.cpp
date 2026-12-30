@@ -250,6 +250,58 @@ private slots:
             else QVERIFY(QFileInfo(dest).size()>100);
         }
     }
+    void recentsAndPreferences(){
+        QTemporaryDir tmp;
+        auto settings=tmp.filePath("session.ini"),file=tmp.filePath("work.boared");
+        Board sample;
+        QVERIFY(sample.save(file).isEmpty());
+        Backend first;first.preferences(settings);first.load(file);
+        QTRY_COMPARE(first.property("recent").toStringList(),QStringList{file});
+        first.action("snap");
+        Backend second;second.preferences(settings);
+        QCOMPARE(second.property("recent").toStringList(),QStringList{file});
+        QVERIFY(!second.property("snapping").toBool());
+        second.action("forget");first.preferences(settings);
+        QVERIFY(first.property("recent").toStringList().isEmpty());
+    }
+    void recoveryIsSeparate(){
+        QTemporaryDir tmp;
+        auto file=tmp.filePath("Client.boared");
+        Board sample;
+        QVERIFY(sample.save(file).isEmpty());
+        Backend b;b.load(file);QTRY_COMPARE(b.name(),QString("Client"));
+        b.toggle(0);
+        QTRY_COMPARE(b.property("autoStatus").toString(),QString("saved"));
+        Board copy;
+        QVERIFY(Board::load(b.recovery(),copy).isEmpty());
+        QCOMPARE(copy.mask,254);
+        QVERIFY(Board::load(file,copy).isEmpty());
+        QCOMPARE(copy.mask,255);
+        QVERIFY(b.dirty());
+        b.toggle(1);
+        QTRY_COMPARE(b.property("autoStatus").toString(),QString("saved"));
+        QVERIFY(Board::load(b.recovery(),copy).isEmpty());QCOMPARE(copy.mask,252);
+        Backend fresh;QSignalSpy offered(&fresh,&Backend::newerBackup);fresh.load(file);
+        QTRY_COMPARE(offered.count(),1);
+        fresh.action("recover");QTRY_COMPARE(fresh.mask(),252);QVERIFY(fresh.dirty());
+        b.action("save");QTRY_VERIFY(!b.dirty());
+        QVERIFY(Board::load(file,copy).isEmpty());QCOMPARE(copy.mask,252);
+    }
+    void liveLookbook(){
+        Backend b;b.setSize({960,660});
+        QImage im(180,120,QImage::Format_RGB32);im.fill(Qt::red);
+        b.insert({im,im},{480,330});
+        b.action("arrange");QVERIFY(b.lookbook());
+        b.insertPalette(Backend::palette({im}));QCOMPARE(b.count(),3);
+        auto boxes=b.board().cards;
+        for(auto&c:boxes)for(auto&o:boxes)if(c.id!=o.id)QVERIFY(!c.box.intersects(o.box));
+        b.action("arrange");QVERIFY(!b.lookbook());QVERIFY(b.board().cards==boxes);
+        Board text;
+        text.lines.append({0,0,18,{{0,0}},"# Title","Georgia",false,{280,120}});
+        text.lines.append({1,0,22,{{25,15}},"**Bold**","Futura",false,{180,110}});
+        text.arrange();
+        QVERIFY(!text.lines.first().bounds().intersects(text.lines.last().bounds()));
+    }
     void sampledColors(){
         QImage large(600,600,QImage::Format_ARGB32),small(10,10,QImage::Format_ARGB32);
         large.fill(Qt::red);small.fill(Qt::blue);
@@ -562,6 +614,13 @@ private slots:
         QVERIFY(content);
         QTest::keyClick(window,Qt::Key_D);
         QCOMPARE(content->property("text").toString(),QString("d"));
+        QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);
+        QVERIFY(QMetaObject::invokeMethod(fonts,"activated",Q_ARG(int,3)));
+        QVERIFY(QMetaObject::invokeMethod(content,"prefix",Q_ARG(QVariant,QVariant("# "))));
+        QCOMPARE(content->property("text").toString(),QString("# d"));
+        QCOMPARE(backend.board().lines.last().spans.first().toArray().at(0).toInt(),2);
+        QVERIFY(QMetaObject::invokeMethod(content,"prefix",Q_ARG(QVariant,QVariant(""))));
+        QCOMPARE(backend.board().lines.last().spans.size(),1);
         backend.style("border",true);
         backend.style("bold",true);
         backend.style("font","Noto Serif");
@@ -570,6 +629,10 @@ private slots:
         QTRY_VERIFY(!backend.typing());
         QCOMPARE(backend.board().lines.last().text,QString("d"));
         QVERIFY(backend.board().lines.last().border);
+        auto file=dir.filePath("type.boared");
+        QVERIFY(backend.board().save(file).isEmpty());
+        Board typed;QVERIFY(Board::load(file,typed).isEmpty());
+        QCOMPARE(typed.lines.last().spans.first().toArray().at(2).toString(),QString("Kalameh"));
         QCOMPARE(backend.board().lines.last().font,QString("Noto Serif"));
         QTest::mousePress(window,Qt::LeftButton,Qt::AltModifier,center-QPoint(55,140));
         QTest::mouseMove(window,center+QPoint(260,125));
@@ -589,6 +652,18 @@ private slots:
         backend.action("front");QCOMPARE(backend.board().cards.last().id,2);
         backend.action("all");backend.action("top");
         QCOMPARE(backend.board().cards.first().box.top(),backend.board().cards.last().box.top());
+        backend.action("new");backend.insert({im,im},backend.boundingRect().center());
+        backend.action("clear");
+        drag(center-QPoint(190,0),{0,5});
+        QCOMPARE(backend.board().cards.first().box.top(),backend.board().cards.last().box.top());
+        backend.action("snap");drag(center-QPoint(190,0),{0,5});
+        QCOMPARE(backend.board().cards.first().box.top()-backend.board().cards.last().box.top(),5./backend.zoom());
+        backend.action("arrange");QTest::qWait(250);
+        auto first=backend.board().cards.first().box.center();
+        auto last=backend.board().cards.last().box.center();
+        drag(center+((first-backend.board().center)*backend.zoom()).toPoint(),((last-first+QPointF(45,0))*backend.zoom()).toPoint());
+        QVERIFY(backend.board().cards.first().box.left()>backend.board().cards.last().box.left());
+        QVERIFY(backend.lookbook());
         QTest::keyClick(window,Qt::Key_Q);
         auto *confirm=window->findChild<QObject *>("confirm");
         QTRY_VERIFY(confirm->property("opened").toBool());

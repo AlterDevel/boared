@@ -1,5 +1,6 @@
 #pragma once
 #include <QImage>
+#include <QJsonArray>
 #include <QMap>
 #include <QSet>
 #include <QVariantList>
@@ -30,14 +31,17 @@ struct Stroke {
   bool bold = false;
   QSizeF frame = {};
   bool border = false;
+  QRectF manualBox = {};
+  QJsonArray spans = {};
   bool isText() const { return !text.isEmpty() || frame.isValid(); }
   QRectF bounds() const;
   void paint(QPainter *, QColor) const;
   bool touches(QPointF, double) const;
   bool operator==(const Stroke &s) const {
-    return frame == s.frame && border == s.border && text == s.text &&
-           font == s.font && bold == s.bold && ink == s.ink &&
-           anchor == s.anchor && width == s.width && points == s.points;
+    return spans == s.spans && manualBox == s.manualBox && frame == s.frame &&
+           border == s.border && text == s.text && font == s.font &&
+           bold == s.bold && ink == s.ink && anchor == s.anchor &&
+           width == s.width && points == s.points;
   }
 };
 struct Board {
@@ -62,7 +66,7 @@ struct Board {
   void place(const QList<QImage> &, QPointF);
   void transform(Card &, QRectF);
   void arrange();
-  QString save(const QString &) const;
+  QString save(const QString &, bool recovery = false) const;
   static QString load(const QString &, Board &);
   static QString images(const QStringList &, QList<QImage> &,
                         QList<Source> *sources = nullptr);
